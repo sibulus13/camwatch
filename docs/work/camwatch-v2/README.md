@@ -774,3 +774,22 @@ Recommended because one camera and two rules do not justify a platform. It is th
 ## Probe
 
 [evidence/probe.md](evidence/probe.md): the gaps in v1 at their lines, the trigger table against v1's phases, and the survey, 2026-12-30.
+
+## Design review, 2026-12-30: fix first
+
+An independent design and security review judged this draft before lock. Verdict: fix first. This page is not built until these are folded in.
+
+| # | Finding | Change needed |
+|---|---|---|
+| 1 | The switch-over can leave the leak unwatched without anyone being told: version 2 meets version 1's lock, state file and config | State the default config path and run folder; build and rehearse in a separate config and run folder; replace the switch-over with ordered steps (convert, rehearse, stop the old task and process, move the old run folder aside, start and confirm the new task, only then delete the old scripts); add a rollback line and a criterion for "version 1 lock or state present" |
+| 2 | The adopt-or-build argument rules out a home-automation platform because it needs a virtual machine or a container, which the maintainer's stated preference says is never a reason on its own; it also leaves out that the existing integration for this camera family has a motion sensor | Argue from the other grounds (integration untested on this camera, version 1 proven, size of each path) and say plainly that building departs from the preference |
+| 3 | A stop with only a duration has no defined behaviour in the trigger table | With no condition in `stop`, the condition counts as not matched; test a timed recording |
+| 4 | Three seams cannot build in parallel as written: the rule check needs the real input, output and adapter tables; the log channel has no stated way to reach the log; the text and number helpers have no owner | Pass the tables in as arguments; name one logging mechanism; give the helpers a file in the contracts seam |
+| 5 | The run limit in days ends every rule, not only the leak watch, and runs no stop steps | Make it a rule key, or state it and test what happens to an active episode |
+| 6 | A rehearsal cannot pass in a dark room, because it only logs the light command | Say "light the room first" and print that hint |
+| 7 | The address checks of config.v1 (`host`, `rtsp_url`, `password_var` patterns) are not carried over | List them as constructor checks and test them |
+| 8 | The runtime owns the loop and also message wording, keys, failure alerts, expiry and rehearsal | Move wording and keys to one small pure module, or state the ownership |
+
+Ten smaller points (alert keys for repeated failures, a rule edited while active, a zone that stops fitting at run time, the viewer contract copied into this page, and similar) were also recorded for the fix round.
+
+What the review confirmed: the trigger table gives the same phases as version 1's leak watch on 20,000 random sequences; the leak watch and a deterrent both work as settings; a second device family is one file plus a `type`; no settings value can load an arbitrary file.
