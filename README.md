@@ -170,6 +170,22 @@ How far it reaches today, stated plainly:
 - The watch switches the camera light on in the dark and never off again. Switch it off with `python camera.py light off`.
 - Nothing stops two copies of `rules.py` started by hand: each reads the camera and sends its own alerts.
 
+## Status and what remains
+
+Version 1 works and is in daily use on the tested camera: the rules, the leak watch, the viewer and all five camera actions have run on real hardware, and the test suite covers each of them.
+
+What is not built yet, in order of importance:
+
+| Remaining | Why it matters | Today |
+|---|---|---|
+| One runtime loop | The rules and the leak watch each run their own loop | Run `rules.py` and `watch.py` as two programs |
+| Start and stop conditions on a rule | An action cannot span a duration, such as recording from "armed" to "fired" | Only the leak watch has this, built in |
+| Time-lapse as a rule output | No other rule can record one | Only the leak watch records one |
+| Device and alert channel chosen in the config | A second device family means editing code | One camera family, one alert service |
+| A wetness input for rules | The leak watch cannot be written as a rule | Leak watch settings under `leak_watch` |
+
+The design for these is drafted in [`docs/work/camwatch-v2/README.md`](docs/work/camwatch-v2/README.md). It is a draft, not a promise: it gets built when a second use case or a second device needs it.
+
 ## Licence
 
 MIT, see [LICENSE](LICENSE).
