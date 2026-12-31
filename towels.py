@@ -10,12 +10,12 @@ re-mark them (or detect towels automatically) when the camera or the towels move
 """
 from __future__ import annotations
 
-import sys
+import argparse
 
 import numpy as np
 from PIL import Image, ImageDraw
 
-from config import CONFIG, ConfigError
+from config import CONFIG, ConfigError, printable
 
 if "leak_watch" not in CONFIG:  # watch.py and view.py import this module before they read the key
     raise SystemExit("config problem: leak_watch is missing from the config")
@@ -34,11 +34,6 @@ WET_RATIO = 0.86  # darker than this share of dry brightness counts as wet
 SECTION_WET = 0.50  # a section with more wet area than this is wet
 SECTION_DAMP = 0.15  # ... more than this is partly wet
 RED, AMBER, GREEN, YELLOW = (230, 30, 30), (255, 170, 0), (30, 200, 60), (255, 255, 0)
-
-
-def printable(text: str) -> str:
-    """The text on one line, with control characters escaped: names come from a config someone else may have written."""
-    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in text)
 
 
 def quad_point(corners: list[Point], u: float, v: float) -> Point:
@@ -141,8 +136,15 @@ def render(picture: Image.Image, wet_by_zone: dict[str, np.ndarray], caption: st
 
 
 def main() -> None:
-    picture = Image.open(sys.argv[1])
-    grey = np.asarray(picture.convert("L"), dtype=np.float32)
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("picture", help="the picture to judge")
+    ap.add_argument("out", help="where to save the marked picture")
+    args = ap.parse_args()
+    try:
+        picture = Image.open(args.picture)
+        grey = np.asarray(picture.convert("L"), dtype=np.float32)  # reads the pixels: a cut-off file fails here
+    except OSError as e:
+        raise SystemExit(f"cannot read the picture {printable(args.picture)} ({type(e).__name__})") from None
     try:
         masks = zone_masks(grey.shape)
     except ConfigError as e:
@@ -152,7 +154,7 @@ def main() -> None:
         print(printable(name))
         for row in section_shares(wet, ZONES[name]):
             print("   " + " ".join(f"{s:4.0%}" for s in row))
-    render(picture, wet_by_zone).save(sys.argv[2])
+    render(picture, wet_by_zone).save(args.out)
 
 
 if __name__ == "__main__":

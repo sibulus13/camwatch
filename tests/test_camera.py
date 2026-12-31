@@ -32,7 +32,7 @@ EXAMPLE = json.loads((ROOT / "config.example.json").read_text(encoding="utf-8"))
 SCRIPTS = ["camera.py", "rules.py", "towels.py", "watch.py", "view.py"]
 PASSWORD = "test-password"
 SECRET = "secret-value"  # stands for any value that must not be quoted
-LIGHT = "Camera.WhiteLight"
+LIGHT, VOLUME = "Camera.WhiteLight", "fVideo.Volume"
 OK_REPLY = {"Ret": 100}
 LOGIN_REPLIES = [{"Ret": 100, "SessionID": "0x00000001", "AliveInterval": 20}, OK_REPLY]  # login, then keep-alive
 SCRIPT_TIMEOUT_S = 60
@@ -48,10 +48,9 @@ def assert_safe(error: BaseException) -> None:
 # --- control port (AC-6) ----------------------------------------------------------------------
 
 
-def read_packet(stream: BinaryIO) -> None:
+def read_packet(stream: BinaryIO) -> bytes:
     head = stream.read(20)
-    if len(head) == 20:
-        stream.read(struct.unpack(camera.PACKET_HEAD, head)[-1])
+    return stream.read(struct.unpack(camera.PACKET_HEAD, head)[-1]) if len(head) == 20 else b""
 
 
 def send_reply(conn: socket.socket, reply: dict | bytes) -> None:
@@ -60,28 +59,35 @@ def send_reply(conn: socket.socket, reply: dict | bytes) -> None:
 
 
 @pytest.fixture
-def control_port(monkeypatch) -> Iterator[Callable[..., None]]:
-    """Start a one-connection camera that sends these replies, reads `then_read` more packets and closes."""
+def control_port(monkeypatch) -> Iterator[Callable[..., list[bytes]]]:
+    """Start a one-connection camera that sends these replies, reads `then_read` more packets and closes.
+
+    Returns the list that fills with what the camera received.
+    """
     listener = socket.create_server(("127.0.0.1", 0))
     listener.settimeout(10)
     monkeypatch.setitem(camera.DVRIPCam.PORTS, "tcp", listener.getsockname()[1])
     monkeypatch.setitem(camera.CAMERAS["garage"], "host", "127.0.0.1")
     threads: list[threading.Thread] = []
 
-    def start(replies: list[dict | bytes], then_read: int = 0, own_sound: bytes = b"") -> None:
+    def start(replies: list[dict | bytes], then_read: int = 0, own_sound: bytes = b"",
+              login: list[dict] = LOGIN_REPLIES) -> list[bytes]:
+        received: list[bytes] = []
+
         def serve() -> None:
             conn, _ = listener.accept()
             conn.settimeout(10)
             with conn, conn.makefile("rb") as stream:
-                for reply in [*LOGIN_REPLIES, *replies]:
-                    read_packet(stream)
+                for reply in [*login, *replies]:
+                    received.append(read_packet(stream))
                     send_reply(conn, reply)
                 conn.sendall(own_sound)
                 for _ in range(then_read):
-                    read_packet(stream)
+                    received.append(read_packet(stream))
 
         threads.append(threading.Thread(target=serve))
         threads[0].start()
+        return received
 
     yield start
     for thread in threads:
@@ -125,6 +131,38 @@ def test_light_is_switched_and_read_back(control_port):
     assert camera.Camera().light(True) is True
 
 
+REFUSED = {"Ret": 203, "Error": SECRET}
+
+
+@pytest.mark.parametrize("method, script, named", [
+    pytest.param(lambda c: c.light(), {"replies": [], "login": [REFUSED]}, "refused the login", id="login"),
+    pytest.param(lambda c: c.light(True), {"replies": [{**OK_REPLY, LIGHT: {"WorkMode": "Close"}}, REFUSED]},
+                 rf"{LIGHT} refused \(code 203\)", id="setting"),
+    pytest.param(lambda c: c.play(SOUND), {"replies": [REFUSED]}, r"speaker refused \(code 203\)", id="speaker"),
+])
+def test_refusals_are_named_camera_errors(control_port, method, script, named):
+    """camwatch-v1/AC-6"""
+    control_port(**script)
+    with pytest.raises(camera.CameraError, match=f"garage: .*{named}") as failure:
+        method(camera.Camera())
+    assert_safe(failure.value)
+
+
+def test_volume_is_set_on_both_sides_and_read_back(control_port):
+    """camwatch-v1/AC-6: 0 (muted) is a level, not "only read"; the camera's other fields are kept."""
+    before = {"AudioMode": "Single", "LeftVolume": 10, "RightVolume": 10}
+    muted = {**before, "LeftVolume": 0, "RightVolume": 0}
+    received = control_port([{**OK_REPLY, VOLUME: [before]}, OK_REPLY, {**OK_REPLY, VOLUME: [muted]}])
+    assert camera.Camera().volume(0) == 0
+    assert json.loads(received[3][:-2])[VOLUME] == [muted]  # after login, keep-alive and the first read
+
+
+def test_volume_without_a_level_only_reads(control_port):
+    """camwatch-v1/AC-6: the camera closes after one reply, so a write would fail."""
+    control_port([{**OK_REPLY, VOLUME: [{"LeftVolume": 10, "RightVolume": 20}]}])
+    assert camera.Camera().volume() == 10
+
+
 SOUND = np.zeros(camera.AUDIO_CHUNK * 10, dtype=np.int16)  # sent as Start, 10 chunks, Stop
 
 
@@ -152,13 +190,54 @@ def test_play_ends_normally_while_the_camera_sends_its_own_sound(control_port):
     assert camera.Camera().play(SOUND) is None
 
 
+@pytest.mark.parametrize("own_sound", [pytest.param(b"", id="silent camera"), pytest.param(b"\x01" * 200_000, id="streaming")])
+def test_beep_longer_than_the_keep_alive_interval(monkeypatch, control_port, own_sound):
+    """camwatch-v1/AC-6: the library's keep-alive timer must not use the connection while `play` owns it."""
+    crashed: list[threading.ExceptHookArgs] = []
+    monkeypatch.setattr(threading, "excepthook", crashed.append)  # would print the thread's traceback
+    received = control_port([OK_REPLY], then_read=27, own_sound=own_sound,  # Start, 25 chunks, Stop
+                            login=[{**LOGIN_REPLIES[0], "AliveInterval": 0.3}, OK_REPLY])
+    camera.Camera().play(np.zeros(camera.AUDIO_RATE, dtype=np.int16))
+    assert crashed == []
+    assert b"KeepAlive" not in b"".join(received[3:])
+
+
+# --- command line -----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def played(monkeypatch) -> list[np.ndarray]:
+    sounds: list[np.ndarray] = []
+    monkeypatch.setattr(camera.Camera, "play", lambda self, pcm: sounds.append(pcm))
+    return sounds
+
+
+@pytest.mark.parametrize("value", ["abc", "nan", "inf", "0", "-1", "60.5"])
+def test_bad_beep_length_is_a_usage_error(monkeypatch, capsys, played, value):
+    """camwatch-v1/AC-6: the same limits as a rule's beep."""
+    monkeypatch.setattr(sys, "argv", ["camera.py", "beep", value])
+    with pytest.raises(SystemExit) as ended:
+        camera.main()
+    assert (ended.value.code, played) == (2, [])
+    assert "beep needs" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("arguments, seconds", [([], 2), (["0.5"], 0.5), (["60"], 60)])
+def test_beep_plays_for_the_given_length(monkeypatch, played, arguments, seconds):
+    """camwatch-v1/AC-6"""
+    monkeypatch.setattr(sys, "argv", ["camera.py", "beep", *arguments])
+    assert camera.main() == 0
+    assert [len(sound) for sound in played] == [seconds * camera.AUDIO_RATE]
+
+
 # --- stream (AC-6) ----------------------------------------------------------------------------
 
 
-def jpeg() -> bytes:
+def jpeg(picture: Image.Image | None = None) -> bytes:
+    """This picture, or noise, as a JPEG file."""
     out = io.BytesIO()
     noise = np.random.default_rng(0).integers(0, 255, (64, 64, 3), dtype=np.uint8)
-    Image.fromarray(noise).save(out, "JPEG")
+    (picture or Image.fromarray(noise)).save(out, "JPEG")
     return out.getvalue()
 
 
@@ -190,6 +269,8 @@ def test_damaged_frame_is_a_camera_error(monkeypatch, frame):
 
 @pytest.mark.parametrize("method, broken", [
     pytest.param(lambda c: c.picture(), {"code": 1}, id="picture: exit code"),
+    pytest.param(lambda c: c.picture(), {"code": 1, "frames": [jpeg()]}, id="picture: exit code after a frame"),
+    pytest.param(lambda c: c.picture(), {}, id="picture: no frames"),
     pytest.param(lambda c: c.picture(), {"error": FileNotFoundError}, id="picture: no ffmpeg"),
     pytest.param(lambda c: c.listen(1), {"code": 1, "sound": b"\0\0"}, id="sound: exit code"),
     pytest.param(lambda c: c.listen(1), {"error": ValueError}, id="sound: refused argument"),
@@ -205,10 +286,11 @@ def test_ffmpeg_failures_never_carry_the_address(monkeypatch, method, broken):
 
 
 def test_picture_is_the_mean_of_the_frames(monkeypatch):
-    """camwatch-v1/AC-6: good frames still make a picture."""
-    fake_ffmpeg(monkeypatch, frames=[jpeg(), jpeg()])
+    """camwatch-v1/AC-6: good frames still make a picture, a one-channel frame included."""
+    fake_ffmpeg(monkeypatch, frames=[jpeg(Image.new("L", (64, 64), 100)), jpeg(Image.new("RGB", (64, 64), (200, 200, 200)))])
     picture = camera.Camera().picture()
     assert (picture.shape, picture.dtype) == ((64, 64, 3), np.float32)
+    assert picture.mean() == pytest.approx(150, abs=2)
 
 
 # --- settings (AC-8) --------------------------------------------------------------------------

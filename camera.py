@@ -44,6 +44,7 @@ DARK_BRIGHTNESS = 15  # a picture darker than this shows nothing
 CHECK_LIGHT_STEP = 20  # brightness the light must add to count as working
 CHECK_VOLUME = 80
 CHECK_TONE_HZ, CHECK_TONE_SHARE, CHECK_LISTEN_S = 1000, 0.5, 8
+BEEP_S, MAX_BEEP_S = 2, 60  # the same default and limit as a rule's beep
 OK = 100  # control port's success code
 # Windows only: no console flash when started without a console; other systems have no such flag
 NO_WINDOW: int = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -202,6 +203,8 @@ class Camera:
             claim = cam.send(TALK_CLAIM, request("Claim")) or {}
             if claim.get("Ret") != OK:
                 raise CameraError(f"{self.label}: speaker refused (code {refusal_code(claim)})")
+            if cam.alive:  # the library's keep-alive would read and send on this connection during the sound
+                cam.alive.cancel()
 
             def ended() -> bool:
                 """Whether the camera closed the connection: skip the sound it sent, then look for the end."""
@@ -274,6 +277,13 @@ def main() -> int:
         ap.error("volume needs a number from 0 to 100")
     if args.command == "snapshot" and not args.value:
         ap.error("snapshot needs a file name")
+    if args.command == "beep":
+        try:
+            seconds = float(args.value or BEEP_S)
+        except ValueError:
+            seconds = 0.0
+        if not 0 < seconds <= MAX_BEEP_S:  # also refuses nan
+            ap.error(f"beep needs a number of seconds over 0 and at most {MAX_BEEP_S}")
     try:
         cam = Camera(args.camera)
         if args.command == "status":
@@ -286,7 +296,7 @@ def main() -> int:
         elif args.command == "volume":
             print("volume", cam.volume(int(args.value)))
         elif args.command == "beep":
-            cam.play(tone(1000, float(args.value or 2)))
+            cam.play(tone(1000, seconds))
             print("played")
         elif args.command == "check":
             return 0 if cam.check() else 1

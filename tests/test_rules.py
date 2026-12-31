@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import sys
+from datetime import datetime
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -297,6 +299,21 @@ def test_outputs_run_in_order_with_their_defaults(monkeypatch, capsys, alerts, t
     assert fake.did[1:] == [("light", False), ("volume", "80"), ("play", 16000, 1000), ("play", 8000, 500)]
     assert [(title, loud) for title, _, _, loud in alerts] == [("noise", True), ("Noise heard", False)]
     assert len(list((tmp_path / "run" / "snapshots").glob("*.jpg"))) == 1
+
+
+def test_alert_key_differs_per_rule_and_per_minute(monkeypatch, alerts):
+    """camwatch-v1/AC-12: notify.v1 drops a repeated key, so each rule and each later firing needs its own."""
+    times = iter([datetime(2026, 1, 1, 12, 0), datetime(2026, 1, 1, 12, 0), datetime(2026, 1, 1, 12, 1)])
+    monkeypatch.setattr(rules, "datetime", SimpleNamespace(now=lambda: next(times)))
+    for name in ("noise", "dark", "noise"):
+        rules.do_notify(FakeCamera(), {"do": "notify"}, rule(name=name), 5000)
+    assert len({key for _, _, key, _ in alerts}) == 3
+
+
+def test_backslash_in_a_rule_name_is_printed_once(monkeypatch, capsys):
+    """config.v1: only control characters are escaped, as config.printable does for every other script."""
+    run_rounds(monkeypatch, FakeCamera(), 1, rule(name="attic\\door", then=[]))
+    assert "attic\\door:" in capsys.readouterr().out
 
 
 def test_control_characters_in_a_rule_name_are_printed_escaped(monkeypatch, capsys):

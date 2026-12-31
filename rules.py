@@ -25,7 +25,7 @@ import numpy as np
 from PIL import Image
 
 from camera import AUDIO_RATE, Camera, CameraError, to_grey, tone
-from config import CONFIG, ConfigError
+from config import CONFIG, ConfigError, printable
 from notify import alert
 
 HERE = Path(__file__).resolve().parent
@@ -157,7 +157,7 @@ def run(rule_list: list[dict], once: bool) -> int:
     while True:
         for rule in rule_list:
             camera, name = cameras[rule["camera"]], rule["name"]
-            shown = repr(name)[1:-1]  # control characters escaped, so one reading stays one line
+            shown = printable(name)  # control characters escaped, so one reading stays one line
             try:
                 value = INPUTS[rule["when"]["input"]](camera, memory[name])
                 hit = matches(rule["when"], value)

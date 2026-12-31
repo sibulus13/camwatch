@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import queue
 import re
 import socket
+import struct
 import threading
 from email import message_from_bytes
 from email.message import Message
@@ -79,6 +81,13 @@ def viewer(monkeypatch, tmp_path) -> Iterator[RunningViewer]:
         running.captions.append(caption)
         return real_render(picture, wet_by_zone, caption)
 
+    real_viewer = view.Viewer
+
+    def create_server(*args):
+        running.server = real_viewer(*args)
+        return running.server
+
+    monkeypatch.setattr(view, "Viewer", create_server)
     monkeypatch.setattr(view, "PORT", 0)  # any free port
     monkeypatch.setattr(view, "POLL_S", 0.02)
     monkeypatch.setattr(view, "RUN", tmp_path)
@@ -169,6 +178,31 @@ def test_unknown_path_is_not_found(viewer):
     """camwatch-v1/AC-13: viewer-http.v1, any other path"""
     assert viewer.ask("GET", "/live.jpgs").status == 404
     assert viewer.camera.pictures == 0
+
+
+def test_only_this_pc_can_connect(viewer):
+    """camwatch-v1/AC-13: viewer-http.v1, on 127.0.0.1 only"""
+    assert viewer.server.server_address[0] == "127.0.0.1"
+
+
+def test_page_closed_during_a_picture_is_silent(viewer, capsys):
+    """camwatch-v1/AC-14"""
+    page = socket.create_connection(("127.0.0.1", viewer.port), timeout=WAIT_S)
+    page.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("hh" if os.name == "nt" else "ii", 1, 0))
+    viewer.camera.before_picture = page.close  # with this linger setting, closing resets the connection
+    page.sendall(f"GET /live.jpg HTTP/1.1\r\nHost: 127.0.0.1:{viewer.port}\r\n\r\n".encode("ascii"))
+    assert viewer.ask("GET", "/").status == 200  # served after the closed one
+    assert viewer.camera.pictures == 1
+    assert capsys.readouterr().err == ""
+
+
+def test_other_errors_are_still_printed(viewer, monkeypatch, capsys):
+    """camwatch-v1/AC-14"""
+    monkeypatch.setattr(view, "PAGE", None)
+    with socket.create_connection(("127.0.0.1", viewer.port), timeout=WAIT_S) as page:
+        page.sendall(f"GET / HTTP/1.1\r\nHost: 127.0.0.1:{viewer.port}\r\n\r\n".encode("ascii"))
+        page.makefile("rb").read()  # until the viewer has finished the request
+    assert "AttributeError" in capsys.readouterr().err
 
 
 def test_silent_connection_does_not_block(viewer):

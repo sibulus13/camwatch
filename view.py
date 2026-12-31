@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import sys
 import time
 import webbrowser
 from datetime import datetime
@@ -90,11 +92,15 @@ def snapshot(camera: Camera, masks: dict[tuple[int, int], dict[str, np.ndarray]]
 
 
 class Viewer(HTTPServer):
-    allow_reuse_address = False  # on Windows the default lets a second viewer bind the same port
+    allow_reuse_address = os.name != "nt"  # on Windows reuse lets two viewers bind one port; elsewhere a restart needs it
     stopped = False
     last_request = 0.0
     camera: Camera
     masks: dict[tuple[int, int], dict[str, np.ndarray]]
+
+    def handle_error(self, request: object, client_address: object) -> None:
+        if not isinstance(sys.exc_info()[1], ConnectionError):  # the page was closed before its answer: normal
+            super().handle_error(request, client_address)
 
 
 class Handler(BaseHTTPRequestHandler):

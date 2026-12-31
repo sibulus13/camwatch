@@ -32,10 +32,10 @@ import numpy as np
 from PIL import Image
 
 from camera import DARK_BRIGHTNESS, LIGHT_SETTLE_S, NO_WINDOW, Camera, CameraError, to_grey
-from config import CONFIG, ConfigError
+from config import CONFIG, ConfigError, printable
 from notify import alert
-from towels import (SECTION_WET, SECTIONS, WALL_PATCH, ZONES, polygon_mask, printable, render, section_shares,
-                    wet_in_one_picture, wet_pixels, zone_masks)
+from towels import (SECTION_WET, SECTIONS, WALL_PATCH, ZONES, polygon_mask, render, section_shares, wet_in_one_picture,
+                    wet_pixels, zone_masks)
 
 if sys.platform == "win32":  # platform-only modules: each system has its own file lock
     import msvcrt
@@ -211,6 +211,7 @@ class Watch:
                 grey = to_grey(self.picture)
                 if grey.mean() < DARK_BRIGHTNESS:  # the camera has no infrared: without its light it sees nothing
                     if lit:
+                        lit = False  # the next round sends the command again
                         raise CameraError("picture still dark with the camera light switched on")
                     self.log(f"picture too dark ({grey.mean():.0f}): switching the camera light on")
                     if not self.camera.light(True):
