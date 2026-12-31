@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "camwatch config.v1",
+  "type": "object",
+  "required": ["cameras"],
+  "properties": {
+    "env_file": { "type": "string", "default": ".env", "description": "relative to the config file's folder" },
+    "password_var": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "default": "CAMERA_PASSWORD" },
+    "viewer_port": { "type": "integer", "minimum": 1024, "maximum": 65535, "default": 8765 },
+    "cameras": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "required": ["host"],
+        "properties": {
+          "host": { "type": "string", "pattern": "^[A-Za-z0-9._-]+$" },
+          "user": { "type": "string", "default": "admin" },
+          "rtsp_url": { "type": "string", "pattern": "^rtsps?://", "description": "may hold {host}, {user} and {password}" }
+        }
+      }
+    },
+    "rules": { "type": "array", "items": { "$ref": "#/$defs/rule" } },
+    "leak_watch": {
+      "type": "object",
+      "required": ["camera", "reference_patch", "zones"],
+      "properties": {
+        "camera": { "type": "string", "description": "a key of cameras" },
+        "reference_patch": { "type": "array", "minItems": 3, "items": { "$ref": "#/$defs/point" } },
+        "edge_hints": {
+          "type": "object",
+          "propertyNames": { "enum": ["top", "bottom", "left", "right"] },
+          "additionalProperties": { "type": "string" }
+        },
+        "zones": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "minLength": 1 },
+          "additionalProperties": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "$ref": "#/$defs/point" } }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "point": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" } },
+    "rule": {
+      "type": "object",
+      "required": ["name", "camera", "when", "then"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "camera": { "type": "string", "description": "a key of cameras" },
+        "when": {
+          "type": "object",
+          "required": ["input"],
+          "anyOf": [{ "required": ["above"] }, { "required": ["below"] }],
+          "properties": {
+            "input": { "enum": ["sound_level", "brightness", "picture_change"] },
+            "above": { "type": "number" },
+            "below": { "type": "number" }
+          }
+        },
+        "then": { "type": "array", "items": { "$ref": "#/$defs/step" } },
+        "cooldown_s": { "type": "number", "minimum": 0, "default": 300 }
+      }
+    },
+    "step": {
+      "type": "object",
+      "required": ["do"],
+      "properties": {
+        "do": { "enum": ["notify", "light", "beep", "volume", "snapshot"] },
+        "title": { "type": "string" },
+        "loud": { "type": "boolean", "default": true },
+        "on": { "type": "boolean" },
+        "seconds": { "type": "number", "exclusiveMinimum": 0, "maximum": 60, "default": 2 },
+        "hz": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 4000, "default": 1000 },
+        "level": { "type": "integer", "minimum": 0, "maximum": 100 }
+      },
+      "allOf": [
+        { "if": { "properties": { "do": { "const": "light" } } }, "then": { "required": ["on"] } },
+        { "if": { "properties": { "do": { "const": "volume" } } }, "then": { "required": ["level"] } }
+      ]
+    }
+  }
+}

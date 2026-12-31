@@ -1,0 +1,42 @@
+{
+  "env_file": ".env",
+  "password_var": "CAMERA_PASSWORD",
+  "viewer_port": 8765,
+  "cameras": {
+    "garage": { "host": "192.168.0.50", "user": "admin" }
+  },
+  "rules": [
+    {
+      "name": "noise heard",
+      "camera": "garage",
+      "when": { "input": "sound_level", "above": 2000 },
+      "then": [
+        { "do": "notify", "title": "Noise heard near the camera" },
+        { "do": "light", "on": true },
+        { "do": "beep", "seconds": 2 },
+        { "do": "snapshot" }
+      ],
+      "cooldown_s": 300
+    },
+    {
+      "name": "camera went dark",
+      "camera": "garage",
+      "when": { "input": "brightness", "below": 15 },
+      "then": [{ "do": "light", "on": true }]
+    }
+  ],
+  "leak_watch": {
+    "camera": "garage",
+    "reference_patch": [[100, 20], [200, 20], [200, 80], [100, 80]],
+    "edge_hints": {
+      "top": "toward the far wall",
+      "bottom": "toward the camera",
+      "left": "toward the door",
+      "right": "toward the window"
+    },
+    "zones": {
+      "A": [[100, 150], [200, 150], [200, 250], [100, 250]],
+      "B": [[300, 150], [500, 150], [500, 250], [300, 250]]
+    }
+  }
+}

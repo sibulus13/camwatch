@@ -1,0 +1,19 @@
+# Decisions
+
+```mermaid
+flowchart LR
+    spike[spike: one camera,<br/>paper towels] --> split[split: camera, detector,<br/>watch, notify, config]
+    split --> public[public repo, MIT]
+    public --> next[second detector,<br/>then a shared watch base]
+```
+
+| id | date | decision | status | rationale | revisit-when |
+|---|---|---|---|---|---|
+| D1 | 2026-12-30 | Judge wetness by brightness against a dry reference picture, per hand-marked zone, 16 sections per towel | assumed | proven on real wet and dry towels; no training data needed | false alarms from lighting or moving objects that thresholds cannot remove |
+| D2 | 2026-12-30 | A refreshed picture for the live look, not video | assumed | wetness changes over minutes; video adds decoding work and no information | a detector that needs motion |
+| D3 | 2026-12-30 | Site settings in one git-ignored `config.json`; password from the environment or a `.env` file, never in the config | confirmed | one home's addresses and zones must not be published | a second site or a shared deployment |
+| D4 | 2026-12-30 | Public repository under MIT | confirmed | the maintainer approved; no secrets, addresses or home imagery in the tree | never (cannot be undone once cloned) |
+| D5 | 2026-12-30 | Only the Xiongmai control port is implemented for light, volume and speaker; other brands are named, not built | assumed | one camera on hand to verify against | a second camera brand is available to test |
+| D6 | 2026-12-30 | Built as a spike without a written work item; the leak watch's shared steps stay inside `watch.py` | assumed | one use case is not enough to know the shared shape | a second detector starts: write its work item first, then lift the shared watch steps |
+| D7 | 2026-12-30 | The contracts between the parts are frozen in the [camwatch-v1 work item](work/camwatch-v1/README.md) | confirmed | separate builders can work on the parts at the same time without reading each other's code | a second camera brand is added |
+| D8 | 2026-12-30 | `config.py` checks the settings against `contracts/config.v1.json` when it loads them | assumed | one off-the-shelf validator (`jsonschema`) instead of hand-written checks | the extra dependency causes trouble |

@@ -1,0 +1,11 @@
+# camwatch
+
+deploymentTier: pre-traffic
+
+This repo is public. Everything committed here is published.
+
+- Test gate: `python -m pytest -q`.
+- Keep out of this repo: real camera addresses, passwords, pictures or video of a real home, local paths and names of private projects. Site settings live in the git-ignored `config.json`; `config.example.json` holds neutral values only.
+- Only `camera.py` talks to a camera. Only `config.py` reads settings. A new device is a new adapter behind the same five methods (`README.md`, "Other cameras and devices").
+- Anything started on a PC (viewer, watch) runs one instance, shows no window, has a stop, and ends by itself (`view.py` is the pattern).
+- Commit with the GitHub no-reply address.
