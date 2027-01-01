@@ -63,7 +63,22 @@ It answers one question: **where does water enter a room first?** Lay paper towe
 1. waits until every towel reads dry, then saves that picture as the reference;
 2. splits each towel into 16 sections and compares every new picture with the dry one;
 3. alerts when the first section of a towel turns wet, naming the towel and the edge it started from;
-4. when one towel is 35% wet, builds a time-lapse video from dry to wet and alerts again.
+4. when one towel is 35% wet in two live pictures in a row, builds a time-lapse video of the hours around the event and alerts again.
+
+**It goes on after an alert.** A towel that stays wet is named again every 6 hours, another towel at once. A towel that is dry again is ready for new water, and alerts at once when it comes. No alert ends the watch: it runs until `python watch.py --reset` or until 14 days after its start.
+
+**The camera light stays on while the watch is armed**, all night too, so that the camera's own recording shows something.
+
+**After the computer slept.** When an armed watch has not seen the towels for more than 15 minutes, it fetches the camera's own recording of that time, one picture per 5 minutes, and judges it like live pictures:
+
+| In the time away | Your phone gets |
+|---|---|
+| All of it was seen, no water | nothing; a quiet "Leak watch caught up" goes to the local file |
+| Water arrived | "Seen in the recording: water reached towel A", with the edge and the recorded time; "Leak found" follows only after two wet live pictures, and marks that arrival "(from the recording)" |
+| Water arrived and dried | the same first alert, then a notice that the towel is dry again |
+| Part of it was dark, missing or not readable | "Leak watch could not check part of the time it was away", with the times nobody saw and why |
+
+The notice after the gap names the away window, from the last picture before it to the first live one after it. Water found after a time nobody saw is reported as "wet when seen again", never with a made-up arrival time. What the replay cannot do is under [Limits](#limits).
 
 Local only: no cloud, no account, no vendor app in the loop.
 
@@ -75,9 +90,9 @@ Local only: no cloud, no account, no vendor app in the loop.
 
 | Device | What works |
 |---|---|
-| ICSee / Xiongmai camera, model `50X20-SWBG` (firmware 2021) | picture and microphone over RTSP; white light, speaker volume and speaker playback over the control port (DVRIP, port 34567) |
+| ICSee / Xiongmai camera, model `50X20-SWBG` (firmware 2021) | picture and microphone over RTSP; white light, speaker volume and speaker playback, and the recordings on its memory card, over the control port (DVRIP, port 34567) |
 
-Measured on that model: it has no infrared, so with its white light off the picture is black (the watch switches the light on when a picture is too dark); a 1000 Hz test tone played through the speaker made up 88% of what the microphone heard.
+Measured on that model: it has no infrared, so with its white light off the picture is black (the watch keeps the light on while it is armed); a 1000 Hz test tone played through the speaker made up 88% of what the microphone heard.
 
 ## Quick start
 
@@ -101,6 +116,7 @@ Alerts go through [TeleFi](https://pypi.org/project/telefi/) (Telegram); set it 
 |---|---|
 | Camera status | `python camera.py status` |
 | Light, volume, test tone | `python camera.py light on\|off`, `volume <0-100>`, `beep [seconds]` |
+| Test the camera's recording | `python camera.py stored <minutes>`: fetches the picture from that many minutes ago (6 to 1440) and prints its size, brightness and the seconds it took; saves nothing |
 | Live pass/fail of every actuator | `python camera.py check` (makes light and noise, then restores the settings) |
 | Run the rules, or one round of them | `python rules.py`, `python rules.py --once` |
 | One-picture towel proof | `python towels.py <picture.jpg> <out.jpg>` |
@@ -110,7 +126,7 @@ Alerts go through [TeleFi](https://pypi.org/project/telefi/) (Telegram); set it 
 | Live look in the browser | `python view.py` (page at `http://127.0.0.1:8765/`) |
 | Tests | `python -m pytest -q` |
 
-State, frames, log and video live in `run/`. The watch resumes from `run/state.json` after a sleep or a reboot. On Windows, `scripts/register-task.ps1` registers it as a hidden task named `Camwatch_LeakWatch` that starts at logon.
+State, frames, log and video live in `run/`. The watch resumes from `run/state.json` after a sleep or a reboot, and first looks at [what it missed](#the-leak-watch). On Windows, `scripts/register-task.ps1` registers it as a hidden task named `Camwatch_LeakWatch` that starts at logon.
 
 Only one watch runs per folder: it holds a lock on `run/watch.lock`, and a second copy prints one line and ends without changing anything. The file may stay behind after a stop; that is harmless. The rehearsal has its own folder, `run-test/`, and its own lock.
 
@@ -129,7 +145,7 @@ The viewer runs at most once, reads the camera only while its page is open, and 
 
 ## Parts (one job each)
 
-What crosses between the parts is written down in the [contracts](docs/work/camwatch-v1/README.md#contracts).
+What crosses between the parts is written down in the [contracts](docs/work/camwatch-v1/README.md#contracts); the recording and the replay have [their own](docs/work/watch-replay-v1/README.md#contracts).
 
 | File | Job |
 |---|---|
@@ -144,7 +160,7 @@ What crosses between the parts is written down in the [contracts](docs/work/camw
 
 ## Other cameras and devices
 
-Everything above the camera uses five methods: `picture()`, `listen(seconds)`, `light(on)`, `volume(level)`, `play(sound)`.
+Everything above the camera uses six methods: `picture()`, `stored_picture(at)`, `listen(seconds)`, `light(on)`, `volume(level)`, `play(sound)`.
 
 How far it reaches today, stated plainly:
 
@@ -152,10 +168,12 @@ How far it reaches today, stated plainly:
 |---|---|---|
 | Inputs (picture, sound) | any camera with a local RTSP stream: set `"rtsp_url"` on its entry in `config.json` (placeholders `{host}`, `{user}`, `{password}`) | one model |
 | Outputs (light, volume, speaker) | cameras of the Xiongmai family, sold under many names and used with the ICSee or XMEye apps; the light needs a model that has one | one model |
+| Recording (`stored_picture`) | cameras of the Xiongmai family with a memory card that records all the time | one model |
 | Cloud-only cameras with no local stream | not supported | |
 | Smart lights, plugs, sirens, speakers | not supported | |
 
-- **Another camera brand** needs its own three output methods. ONVIF, TP-Link Tapo, Reolink and Hikvision each have a local API. None is implemented here.
+- **Another camera brand** needs its own three output methods, and its own `stored_picture(at)` if it keeps recordings. ONVIF, TP-Link Tapo, Reolink and Hikvision each have a local API. None is implemented here.
+- **A device without storage** has no recording to return: its `stored_picture(at)` raises `CameraError`. The leak watch then says that the gap could not be checked, and goes on with live pictures.
 - **Other smart devices** fit as new outputs in `rules.py`, most simply through one Home Assistant bridge, which already speaks to most lights, plugs and sirens. Not implemented.
 
 ## Security
@@ -176,13 +194,20 @@ How far it reaches today, stated plainly:
 - Alerts carry text and the video's path; the video itself is not sent.
 - Wetness is judged by brightness against the dry picture, with one wall patch correcting for room light. A camera that switches between colour and night mode mid-watch is untested.
 - The viewer takes any program already on its port for a running viewer and opens the page on it. If another page appears, change `viewer_port`.
-- The watch switches the camera light on in the dark and never off again. Switch it off with `python camera.py light off`.
+- The watch switches the camera light on, keeps it on while armed and never off again, also not when it ends. `python camera.py light off` switches it off until the watch next starts or sees a dark picture; `KEEP_LIGHT_ON = False` in `watch.py` stops it from lighting a room that is bright enough.
+- The replay needs a memory card in the camera that records all the time. Dark, missing or unreadable recordings are reported as not checked, never as dry.
+- The replay covers the newest 24 hours of a gap and fetches for at most 20 minutes. It gives up after 5 failed fetches in a row. Whatever it did not reach is reported as not checked.
+- Recorded times are read on the camera's own clock, corrected by its difference from the PC's now, and are good to about a minute. If the camera's clock is changed during the gap, they are off by that much. A gap over a change to or from summer time is not replayed but reported as not checked.
+- A change of light on a towel can look like water, and every leak alert says so: check the video. Strong light straight on a wet towel can hide the water while it lasts.
+- The time-lapse starts 1 hour before the first water on the towels it is about, but never more than 12 hours before the alert. Water that came earlier is not in it.
 - Nothing stops two copies of `rules.py` started by hand: each reads the camera and sends its own alerts.
 - `robot-meet` runs only while the computer is awake (a task can wake it from sleep, not from shutdown), and its scripts are for Home Assistant in WSL ([its limits](robot-meet/README.md#limits)).
 
 ## Status and what remains
 
-Version 1 works and is in daily use on the tested camera: the rules, the leak watch, the viewer and all five camera actions have run on real hardware, and the test suite covers each of them.
+Version 1 works and is in daily use on the tested camera: the rules, the leak watch, the viewer and the camera's picture, sound, light, volume and speaker have run on real hardware, and the test suite covers each of them.
+
+The replay after a sleep is new. Single recorded pictures were fetched from the real camera ([probe](docs/work/watch-replay-v1/evidence/probe.md)) and the replay is covered by tests with a simulated camera; a whole real night has not been confirmed yet.
 
 What is not built yet, in order of importance:
 

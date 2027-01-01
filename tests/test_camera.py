@@ -1,4 +1,5 @@
-"""Seam D: camera.v1 errors (camwatch-v1/AC-6), config.v1 settings (AC-8) and the config schema (AC-9).
+"""Seam D: camera.v1 errors (camwatch-v1/AC-6), config.v1 settings (AC-8) and the config schema (AC-9);
+stored pictures (watch-replay-v1/AC-11, AC-12, AC-14).
 
 The control port is a loopback server, ffmpeg is replaced at subprocess.run: no camera, no real password.
 """
@@ -8,6 +9,7 @@ import copy
 import io
 import json
 import os
+import re
 import socket
 import struct
 import subprocess
@@ -15,6 +17,8 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from contextlib import suppress
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import BinaryIO
@@ -71,7 +75,7 @@ def control_port(monkeypatch) -> Iterator[Callable[..., list[bytes]]]:
     threads: list[threading.Thread] = []
 
     def start(replies: list[dict | bytes], then_read: int = 0, own_sound: bytes = b"",
-              login: list[dict] = LOGIN_REPLIES) -> list[bytes]:
+              login: list[dict] = LOGIN_REPLIES, pause_s: float = 0) -> list[bytes]:
         received: list[bytes] = []
 
         def serve() -> None:
@@ -81,9 +85,13 @@ def control_port(monkeypatch) -> Iterator[Callable[..., list[bytes]]]:
                 for reply in [*login, *replies]:
                     received.append(read_packet(stream))
                     send_reply(conn, reply)
-                conn.sendall(own_sound)
-                for _ in range(then_read):
-                    received.append(read_packet(stream))
+                with suppress(OSError):  # the caller may hang up first
+                    for i in range(len(own_sound) if pause_s else 0):  # one byte at a time
+                        conn.sendall(own_sound[i:i + 1])
+                        time.sleep(pause_s)
+                    conn.sendall(b"" if pause_s else own_sound)
+                    for _ in range(then_read):
+                        received.append(read_packet(stream))
 
         threads.append(threading.Thread(target=serve))
         threads[0].start()
@@ -291,6 +299,244 @@ def test_picture_is_the_mean_of_the_frames(monkeypatch):
     picture = camera.Camera().picture()
     assert (picture.shape, picture.dtype) == ((64, 64, 3), np.float32)
     assert picture.mean() == pytest.approx(150, abs=2)
+
+
+# --- stored pictures (watch-replay-v1) --------------------------------------------------------
+
+PC_NOW = datetime(2027, 1, 2, 12, 0)  # the camera's clock is one hour behind
+TIME_REPLY = {**OK_REPLY, "OPTimeQuery": "2027-01-02 11:00:00"}
+
+
+def stored_file(name: str, begin: str, end: str) -> dict:
+    return {"FileName": f"/{SECRET}/{name}.h264", "BeginTime": f"2027-01-02 {begin}", "EndTime": f"2027-01-02 {end}"}
+
+
+FIRST, SECOND = stored_file("first", "10:00:00", "10:05:00"), stored_file("second", "10:05:00", "10:10:00")
+FILES = {**OK_REPLY, "OPFileQuery": [FIRST, SECOND]}
+MIDDLE = datetime(2027, 1, 2, 11, 2)  # 10:02:00 on the camera's clock
+
+
+def data_packet(body: bytes, code: int = 1426, claims: int | None = None) -> bytes:
+    return struct.pack(camera.PACKET_HEAD, 255, 0, 1, 0, code, len(body) if claims is None else claims) + body
+
+
+def keyframe(stamp: str = "2027-01-02 10:02:05", video: bytes = b"video") -> bytes:
+    """Video behind the camera's own head, stamped with this time."""
+    at, packed = datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S"), 0
+    for value, bits in ((at.year - 2000, 6), (at.month, 4), (at.day, 5), (at.hour, 5), (at.minute, 6), (at.second, 6)):
+        packed = packed << bits | value
+    return b"\x00\x00\x01\xfc\x02\x0c\x08\x08" + struct.pack("<II", packed, len(video)) + video
+
+
+def transfer(video: bytes) -> bytes:
+    """What the camera sends after the start: an empty message of another kind, the video, the empty packet."""
+    return data_packet(b"", code=1421) + data_packet(video) + data_packet(b"")
+
+
+@pytest.fixture
+def stored(monkeypatch, tmp_path) -> Path:
+    """Set both clocks and return the folder that holds the temporary folders."""
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None) -> datetime:
+            return PC_NOW
+
+    monkeypatch.setattr(camera, "datetime", Clock)
+    monkeypatch.setattr(camera.tempfile, "tempdir", str(tmp_path))
+    return tmp_path
+
+
+@pytest.mark.parametrize("at, stamp, claimed, start", [
+    pytest.param("11:02:00", "10:02:09", FIRST, "10:02:00", id="middle of a file"),
+    pytest.param("11:04:55", "10:04:38", FIRST, "10:04:40", id="5 s before its end"),
+    pytest.param("11:05:00", "10:05:00", SECOND, "10:05:00", id="start of the next"),
+])
+def test_stored_picture_uses_the_cameras_clock_and_the_right_file(monkeypatch, control_port, stored, at, stamp, claimed, start):
+    """watch-replay-v1/AC-11"""
+    fake_ffmpeg(monkeypatch, frames=[jpeg(Image.new("RGB", (64, 64), (level,) * 3)) for level in (100, 200)])
+    received = control_port([TIME_REPLY, FILES, OK_REPLY], then_read=2, own_sound=transfer(keyframe(f"2027-01-02 {stamp}")))
+    picture = camera.Camera().stored_picture(datetime.fromisoformat(f"2027-01-02 {at}"))
+    assert (picture.shape, picture.dtype) == ((64, 64, 3), np.float32)
+    assert picture.mean() == pytest.approx(150, abs=2)
+    assert list(stored.iterdir()) == []
+
+    for _ in range(100):  # the last packet may still be on its way to the fake camera
+        if len(received) == 7:
+            break
+        time.sleep(0.05)
+    query, *playback = [json.loads(packet[:-2]) for packet in received[3:]]  # after login, keep-alive and the clock
+    moment = datetime.fromisoformat(f"2027-01-02 {at}") - timedelta(hours=1)
+    assert (query["OPFileQuery"]["BeginTime"], query["OPFileQuery"]["EndTime"]) == (
+        str(moment - timedelta(minutes=10)), str(moment + timedelta(minutes=1)))
+    assert [step["OPPlayBack"]["Action"] for step in playback] == ["Claim", "DownloadStart", "DownloadStop"]
+    for step in playback:
+        assert step["OPPlayBack"]["Parameter"]["FileName"] == claimed["FileName"]
+        assert (step["OPPlayBack"]["StartTime"], step["OPPlayBack"]["EndTime"]) == (f"2027-01-02 {start}", claimed["EndTime"])
+
+
+def test_of_several_files_the_one_that_begins_last_is_read(monkeypatch, control_port, stored):
+    """watch-replay-v1/AC-11"""
+    fake_ffmpeg(monkeypatch, frames=[jpeg()])
+    later = stored_file("later", "10:01:00", "10:03:00")
+    received = control_port([TIME_REPLY, {**OK_REPLY, "OPFileQuery": [later, FIRST]}, OK_REPLY], then_read=1,
+                            own_sound=transfer(keyframe()))
+    assert camera.Camera().stored_picture(MIDDLE) is not None
+    assert json.loads(received[4][:-2])["OPPlayBack"]["Parameter"]["FileName"] == later["FileName"]
+
+
+def test_real_video_is_decoded_behind_the_cameras_heads(control_port, stored):
+    """watch-replay-v1/AC-11: the real ffmpeg on a small made-up recording."""
+    video = subprocess.run(
+        [camera.imageio_ffmpeg.get_ffmpeg_exe(), "-f", "lavfi", "-i", "color=white:size=64x48:rate=12", "-frames:v", "12",
+         "-f", "h264", "-"], capture_output=True, timeout=SCRIPT_TIMEOUT_S, creationflags=camera.NO_WINDOW, check=True).stdout
+    control_port([TIME_REPLY, FILES, OK_REPLY], then_read=1, own_sound=transfer(keyframe(video=video)))
+    picture = camera.Camera().stored_picture(MIDDLE)
+    assert picture.shape == (48, 64, 3)
+    assert picture.mean() > 250
+
+
+def test_transfer_ends_at_its_byte_limit(monkeypatch, control_port, stored):
+    """watch-replay-v1/AC-12: this camera never sends the empty packet."""
+    monkeypatch.setattr(camera, "STORED_FETCH_S", 5)
+    fake_ffmpeg(monkeypatch, frames=[jpeg()])
+    control_port([TIME_REPLY, FILES, OK_REPLY], then_read=1, own_sound=data_packet(keyframe()) + data_packet(bytes(30_000)) * 21)
+    assert camera.Camera().stored_picture(MIDDLE) is not None
+
+
+def test_failing_stop_does_not_lose_the_picture(monkeypatch, control_port, stored):
+    """watch-replay-v1/AC-12: the bytes are already there when the connection breaks."""
+    def sendall(self, data: bytes) -> None:
+        if b"DownloadStop" in data:
+            raise ConnectionResetError
+        send(self, data)
+
+    send = camera.DeadlineSocket.sendall
+    monkeypatch.setattr(camera.DeadlineSocket, "sendall", sendall)
+    fake_ffmpeg(monkeypatch, frames=[jpeg()])
+    control_port([TIME_REPLY, FILES, OK_REPLY], then_read=2, own_sound=transfer(keyframe()))
+    assert camera.Camera().stored_picture(MIDDLE) is not None
+
+
+@pytest.mark.parametrize("reply", [
+    pytest.param({"Ret": 109}, id="code 109"),
+    pytest.param({"Ret": 119}, id="code 119"),
+    pytest.param(OK_REPLY, id="no list"),
+    pytest.param({"Ret": 110, "OPFileQuery": []}, id="empty list"),
+    pytest.param({"Ret": 111, "OPFileQuery": [SECOND]}, id="no file that fits"),
+])
+def test_no_recording_is_none(control_port, stored, reply):
+    """watch-replay-v1/AC-12"""
+    control_port([TIME_REPLY, reply])
+    assert camera.Camera().stored_picture(MIDDLE) is None
+    assert list(stored.iterdir()) == []
+
+
+FOUND = [TIME_REPLY, FILES, OK_REPLY]
+
+
+@pytest.mark.parametrize("script, named", [
+    pytest.param({"replies": [], "login": [REFUSED]}, "refused the login", id="login"),
+    pytest.param({"replies": [OK_REPLY]}, r"failed \(TypeError", id="no clock"),
+    pytest.param({"replies": [TIME_REPLY, REFUSED]}, r"code 203", id="another code"),
+    pytest.param({"replies": [TIME_REPLY, {"Ret": f"{SECRET}\n"}]}, r"code unknown", id="code is a text"),
+    pytest.param({"replies": [TIME_REPLY, {**OK_REPLY, "OPFileQuery": [{"FileName": SECRET}]}]},
+                 r"failed \(KeyError", id="file without times"),
+    pytest.param({"replies": [TIME_REPLY, FILES, REFUSED]}, r"code 203", id="refused claim"),
+    pytest.param({"replies": FOUND, "then_read": 1, "own_sound": data_packet(keyframe())},
+                 r"failed \(ConnectionError", id="closes"),
+    pytest.param({"replies": FOUND, "then_read": 2}, r"failed \(TimeoutError", id="silent"),
+    pytest.param({"replies": FOUND, "own_sound": transfer(keyframe()), "pause_s": 0.3},
+                 r"failed \(TimeoutError", id="a byte now and then"),
+    pytest.param({"replies": [TIME_REPLY], "own_sound": data_packet(json.dumps(FILES).encode() + b"\x0a\x00"),
+                  "pause_s": 0.3}, r"failed \(TimeoutError", id="a slow file list"),
+    pytest.param({"replies": FOUND, "then_read": 2, "own_sound": data_packet(keyframe(), claims=2_000_000_000)}, "ValueError",
+                 id="2 GB packet"),
+    pytest.param({"replies": FOUND, "then_read": 2, "own_sound": transfer(keyframe())},
+                 "picture grab failed", id="no picture in it"),
+    pytest.param({"replies": FOUND, "then_read": 2, "own_sound": transfer(keyframe("2027-01-02 10:12:00"))},
+                 "another time", id="another time"),
+    pytest.param({"replies": FOUND, "then_read": 2, "own_sound": transfer(b"video without a head")},
+                 r"read \(ValueError", id="no time stamp"),
+    pytest.param({"replies": FOUND, "then_read": 2, "own_sound": transfer(b"\x00\x00\x01\xfc" + bytes(12))},
+                 r"read \(ValueError", id="stamp is no date"),
+    pytest.param({"replies": FOUND, "then_read": 2, "own_sound": transfer(keyframe()[:9])},
+                 r"read \(error", id="stamp cut off"),
+])
+def test_failed_fetch_is_a_camera_error(monkeypatch, control_port, stored, script, named):
+    """watch-replay-v1/AC-12: one deadline over every wait, the library's own included."""
+    monkeypatch.setattr(camera, "STORED_FETCH_S", 1.5)
+    fake_ffmpeg(monkeypatch)  # finds no picture
+    control_port(**{"login": [{**LOGIN_REPLIES[0], "AliveInterval": 0.4}, OK_REPLY], **script})
+    started = time.monotonic()
+    with pytest.raises(camera.CameraError, match=f"garage: .*{named}") as failure:
+        camera.Camera().stored_picture(MIDDLE)
+    assert time.monotonic() - started < 2.5
+    assert_safe(failure.value)
+    assert list(stored.iterdir()) == []
+    timers = [thread for thread in threading.enumerate() if isinstance(thread, threading.Timer)]
+    for timer in timers:  # the library's keep-alive was cancelled: none still waits to use the connection
+        timer.join(1)
+    assert not [timer for timer in timers if timer.is_alive()]
+
+
+@pytest.mark.parametrize("broken", [
+    pytest.param({"code": 1, "frames": [jpeg()]}, id="exit code"),
+    pytest.param({"error": FileNotFoundError}, id="no ffmpeg"),
+    pytest.param({"frames": [b"not a picture"]}, id="damaged frame"),
+])
+def test_failed_decoding_is_a_camera_error(monkeypatch, control_port, stored, broken):
+    """watch-replay-v1/AC-12"""
+    fake_ffmpeg(monkeypatch, **broken)
+    control_port(FOUND, then_read=1, own_sound=transfer(keyframe()))
+    with pytest.raises(camera.CameraError, match="garage") as failure:
+        camera.Camera().stored_picture(MIDDLE)
+    assert_safe(failure.value)
+    assert str(stored) not in str(failure.value)
+    assert list(stored.iterdir()) == []
+
+
+@pytest.mark.parametrize("value", [[], ["5"], ["1441"], ["30.5"], ["-30"], ["abc"]])
+def test_stored_needs_6_to_1440_whole_minutes(monkeypatch, capsys, value):
+    """watch-replay-v1/AC-14"""
+    monkeypatch.setattr(camera.Camera, "stored_picture", lambda self, at: pytest.fail("asked the camera"))
+    monkeypatch.setattr(sys, "argv", ["camera.py", "stored", *value])
+    with pytest.raises(SystemExit) as ended:
+        camera.main()
+    assert ended.value.code == 2
+    assert "stored needs" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("picture, code, line", [
+    (np.full((48, 64, 3), 100, dtype=np.float32), 0, r"2027-01-02 11:30: 64 x 48, brightness 100, \d+\.\d s"),
+    (None, 1, r"no recording of 2027-01-02 11:30"),
+])
+def test_stored_prints_one_line(monkeypatch, capsys, stored, picture, code, line):
+    """watch-replay-v1/AC-14"""
+    asked: list[datetime] = []
+    monkeypatch.setattr(camera.Camera, "stored_picture", lambda self, at: asked.append(at) or picture)
+    monkeypatch.setattr(sys, "argv", ["camera.py", "stored", "30"])
+    assert camera.main() == code
+    assert asked == [PC_NOW - timedelta(minutes=30)]
+    assert re.fullmatch(line + "\n", capsys.readouterr().out)
+
+
+@pytest.mark.skipif(os.environ.get("HOMECUE_CAMERA_LIVE") != "1", reason="reads the real camera: set HOMECUE_CAMERA_LIVE=1")
+def test_live_stored_picture():
+    """watch-replay-v1/AC-14: only reads, keeps no picture; its own processes use the local config.json."""
+    env = {key: value for key, value in os.environ.items() if key not in ("CAMWATCH_CONFIG", "CAMERA_PASSWORD")}
+
+    def run(*command: str) -> str:
+        ended = subprocess.run([sys.executable, *command], cwd=ROOT, env=env, capture_output=True, text=True,
+                               timeout=2 * SCRIPT_TIMEOUT_S, creationflags=camera.NO_WINDOW)
+        assert ended.returncode == 0, ended.stdout  # one line without an address; stderr is not shown
+        return ended.stdout.strip()
+
+    started = time.monotonic()
+    line = run("camera.py", "stored", "30")
+    assert time.monotonic() - started < 60
+    print(line)
+    size = run("-c", "import camera; h, w, _ = camera.Camera().picture().shape; print(w, 'x', h)")
+    assert f": {size}, " in line
 
 
 # --- settings (AC-8) --------------------------------------------------------------------------
