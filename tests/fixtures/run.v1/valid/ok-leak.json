@@ -1,0 +1,126 @@
+{
+ "schema": "run.v1",
+ "job": "leak-check",
+ "title": "Leak check",
+ "run_id": "20270102T170000Z",
+ "started_by": "schedule",
+ "started_at": "2027-01-02T17:00:00Z",
+ "updated_at": "2027-01-02T17:02:00Z",
+ "ended_at": "2027-01-02T17:02:00Z",
+ "status": "ok",
+ "summary": "Water came to left at 2027-01-02 03:08 and is still there.",
+ "failureClass": null,
+ "requires": [
+  {
+   "id": "camera-reachable",
+   "text": "The camera answers",
+   "met": true
+  }
+ ],
+ "steps": [
+  {
+   "id": "recordings",
+   "title": "Ask what is recorded",
+   "done_when": "the camera said how far back its recording goes",
+   "state": "ok",
+   "started_at": "2027-01-02T17:00:00Z",
+   "ended_at": "2027-01-02T17:00:20Z",
+   "note": "recorded since 2026-12-23 08:00"
+  },
+  {
+   "id": "scan",
+   "title": "Look every 30 minutes",
+   "done_when": "every half hour since the last check was looked at or named as not seen",
+   "state": "ok",
+   "started_at": "2027-01-02T17:00:20Z",
+   "ended_at": "2027-01-02T17:00:40Z",
+   "note": "48 of 48 pictures"
+  },
+  {
+   "id": "live",
+   "title": "Look now",
+   "done_when": "one picture of now was judged",
+   "state": "ok",
+   "started_at": "2027-01-02T17:00:40Z",
+   "ended_at": "2027-01-02T17:01:00Z",
+   "note": "left is wet"
+  },
+  {
+   "id": "search",
+   "title": "Find the first water",
+   "done_when": "each change from dry to wet is known to the minute",
+   "state": "ok",
+   "started_at": "2027-01-02T17:01:00Z",
+   "ended_at": "2027-01-02T17:01:20Z",
+   "note": "first water on left at 2027-01-02 03:08"
+  },
+  {
+   "id": "alerts",
+   "title": "Send the alerts",
+   "done_when": "every alert was sent or kept for the next run",
+   "state": "ok",
+   "started_at": "2027-01-02T17:01:20Z",
+   "ended_at": "2027-01-02T17:01:40Z",
+   "note": "3 sent"
+  },
+  {
+   "id": "save",
+   "title": "Save the state",
+   "done_when": "the time checked up to is saved for the next run",
+   "state": "ok",
+   "started_at": "2027-01-02T17:01:40Z",
+   "ended_at": "2027-01-02T17:02:00Z",
+   "note": "checked up to 2027-01-02 17:00"
+  }
+ ],
+ "deviations": [],
+ "errors": [],
+ "artifacts": [
+  {
+   "kind": "video",
+   "path": "video/20270102.mp4"
+  }
+ ],
+ "effects": [
+  {
+   "kind": "alert",
+   "key": "first-left-2027-01-02T03:08:00",
+   "title": "First water: left",
+   "loud": true,
+   "sent": true
+  },
+  {
+   "kind": "alert",
+   "key": "leak-2027-01-02T17:00:00",
+   "title": "Leak found: left",
+   "loud": true,
+   "sent": true
+  },
+  {
+   "kind": "alert",
+   "key": "check-2027-01-01T17:00:00",
+   "title": "Checked: left is wet",
+   "loud": false,
+   "sent": true
+  }
+ ],
+ "details": {
+  "phase": "armed",
+  "window": {
+   "from": "2027-01-01T17:00:00Z",
+   "to": "2027-01-02T17:00:00Z",
+   "checked_to": "2027-01-02T17:00:00Z"
+  },
+  "pictures": {
+   "asked": 85,
+   "dark": 0,
+   "missing": 0,
+   "failed": 0
+  },
+  "towels": {
+   "left": 0.62,
+   "right": 0.0
+  },
+  "wet": ["left"]
+ }
+}

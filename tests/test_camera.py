@@ -64,8 +64,9 @@ def send_reply(conn: socket.socket, reply: dict | bytes) -> None:
 
 @pytest.fixture
 def control_port(monkeypatch) -> Iterator[Callable[..., list[bytes]]]:
-    """Start a one-connection camera that sends these replies, reads `then_read` more packets and closes.
+    """Start a camera that sends these replies, reads `then_read` more packets and closes.
 
+    It takes one connection; with `again`, a second one that gets those replies instead.
     Returns the list that fills with what the camera received.
     """
     listener = socket.create_server(("127.0.0.1", 0))
@@ -75,10 +76,14 @@ def control_port(monkeypatch) -> Iterator[Callable[..., list[bytes]]]:
     threads: list[threading.Thread] = []
 
     def start(replies: list[dict | bytes], then_read: int = 0, own_sound: bytes = b"",
-              login: list[dict] = LOGIN_REPLIES, pause_s: float = 0) -> list[bytes]:
+              login: list[dict] = LOGIN_REPLIES, pause_s: float = 0, again: list[dict | bytes] | None = None) -> list[bytes]:
         received: list[bytes] = []
 
         def serve() -> None:
+            for script in [replies] if again is None else [replies, again]:
+                serve_one(script)
+
+        def serve_one(replies: list[dict | bytes]) -> None:
             conn, _ = listener.accept()
             conn.settimeout(10)
             with conn, conn.makefile("rb") as stream:
@@ -493,6 +498,116 @@ def test_failed_decoding_is_a_camera_error(monkeypatch, control_port, stored, br
     assert_safe(failure.value)
     assert str(stored) not in str(failure.value)
     assert list(stored.iterdir()) == []
+
+
+# --- since when the card has recordings (leak-check-once-v1) -------------------------------------
+
+
+def storage(*partitions: dict) -> dict:
+    """One disk with these partitions, in the shape the probe saw."""
+    return {**OK_REPLY, "StorageInfo": [{"PartNumber": len(partitions), "Partition": list(partitions)}]}
+
+
+def partition(total: str, oldest: str) -> dict:
+    return {"TotalSpace": total, "RemainSpace": "0x0", "OldStartTime": oldest, "NewEndTime": "2027-01-02 11:00:00"}
+
+
+SMALL, LARGE = partition("0x405", "2026-12-01 08:00:00"), partition("0x72dd", "2026-12-25 10:00:00")
+GOOD = [TIME_REPLY, storage(SMALL, LARGE)]
+
+
+@pytest.mark.parametrize("reply, since", [
+    pytest.param(storage(SMALL, LARGE), datetime(2026, 12, 25, 11), id="larger partition last"),
+    pytest.param(storage(LARGE, SMALL), datetime(2026, 12, 25, 11), id="larger partition first"),
+    # the contract's start is the oldest file: isolated old clips count, and the scan names the hole behind them (rule 5)
+    pytest.param(storage(SMALL, partition("0x72dd", "2026-10-22 06:30:00")), datetime(2026, 10, 22, 7, 30), id="leftover clip"),
+    pytest.param({**OK_REPLY, "StorageInfo": []}, None, id="no disk"),
+    pytest.param({**OK_REPLY, "StorageInfo": None}, None, id="null"),
+    pytest.param(storage(), None, id="no partition"),
+    pytest.param(storage(partition("0x0", "0000-00-00 00:00:00")), None, id="no space"),
+    pytest.param(storage(partition("0x72dd", "0000-00-00 00:00:00")), None, id="nothing recorded"),
+])
+def test_recorded_since(monkeypatch, control_port, stored, reply, since):
+    """leak-check-once-v1/AC-13: the camera's clock is one hour behind."""
+    codes: list[int] = []
+    send = camera.DVRIPCam.send
+    monkeypatch.setattr(camera.DVRIPCam, "send", lambda self, code, *rest: codes.append(code) or send(self, code, *rest))
+    received = control_port([TIME_REPLY, reply])
+    assert camera.Camera().recorded_since() == since
+    assert (codes[-1], json.loads(received[-1][:-2])["Name"]) == (1020, "StorageInfo")
+
+
+@pytest.mark.parametrize("first", [
+    pytest.param([], id="closes"),
+    pytest.param([TIME_REPLY, REFUSED], id="refuses"),
+])
+def test_recorded_since_survives_one_error(control_port, stored, first):
+    """leak-check-once-v1/AC-13: one error must not cost the caller its whole window."""
+    control_port(first, again=GOOD)
+    assert camera.Camera().recorded_since() == datetime(2026, 12, 25, 11)
+
+
+@pytest.mark.parametrize("script, named", [
+    pytest.param({"replies": [], "login": [REFUSED]}, "refused the login", id="login"),
+    pytest.param({"replies": [TIME_REPLY, REFUSED]}, "code 203", id="refusal"),
+    pytest.param({"replies": [TIME_REPLY, {"Ret": f"{SECRET}\n"}]}, "code unknown", id="code is a text"),
+    pytest.param({"replies": [TIME_REPLY, f"{SECRET} not json".encode()]}, r"failed \(JSONDecodeError", id="not JSON"),
+    pytest.param({"replies": [TIME_REPLY, OK_REPLY]}, r"failed \(KeyError", id="storage left out"),
+    pytest.param({"replies": [TIME_REPLY, storage({"TotalSpace": "0x72dd"})]}, r"failed \(KeyError", id="no times"),
+    pytest.param({"replies": [TIME_REPLY, storage(partition("0x72dd", SECRET))]}, r"failed \(ValueError", id="time is a text"),
+    pytest.param({"replies": [TIME_REPLY, storage(partition(SECRET, "2026-12-25 10:00:00"))]}, r"failed \(ValueError",
+                 id="size is a text"),
+    pytest.param({"replies": [TIME_REPLY, storage(partition("0x72dd", "2027-01-02 11:30:00"))]}, "in the future", id="future"),
+    pytest.param({"replies": [TIME_REPLY], "then_read": 2}, r"failed \(TimeoutError", id="silence"),
+    pytest.param({"replies": [TIME_REPLY], "then_read": 1, "own_sound": data_packet(b"", claims=2_000_000_000)},
+                 r"failed \(ValueError", id="2 GB packet"),
+    pytest.param({"replies": [TIME_REPLY], "own_sound": bytes([255]) * 400, "pause_s": 0.05, "again": None},
+                 r"failed \((ValueError|TimeoutError)", id="endless bytes"),
+    pytest.param({"replies": [TIME_REPLY], "own_sound": data_packet(b"[" * 200, claims=900_000), "pause_s": 0.05, "again": None},
+                 r"failed \(TimeoutError", id="endless reply"),
+])
+def test_recorded_since_fails_as_a_camera_error(monkeypatch, control_port, stored, script, named):
+    """leak-check-once-v1/AC-13: both tries share one deadline."""
+    monkeypatch.setattr(camera, "STORED_FETCH_S", 1.5)
+    if script.get("again", True) is not None:  # two tries fit into the deadline
+        monkeypatch.setattr(camera, "CONTROL_TIMEOUT_S", 0.5)
+        script = {**script, "again": script["replies"]}
+    control_port(**script)
+    started = time.monotonic()
+    with pytest.raises(camera.CameraError, match=f"garage: .*{named}") as failure:
+        camera.Camera().recorded_since()
+    assert time.monotonic() - started < 2.5
+    assert_safe(failure.value)
+
+
+def test_keep_alive_never_runs_beside_a_read_with_a_deadline(monkeypatch, control_port, stored):
+    """leak-check-once-v1/AC-13: an interval of 0 would let it take the library's lock and hang the caller for ever."""
+    monkeypatch.setattr(threading, "Timer", lambda *args: pytest.fail("keep-alive was started"))
+    control_port(GOOD, login=[{**LOGIN_REPLIES[0], "AliveInterval": 0}, OK_REPLY])
+    assert camera.Camera().recorded_since() == datetime(2026, 12, 25, 11)
+
+
+@pytest.mark.parametrize("since, code, line", [
+    (datetime(2026, 12, 25, 11), 0, "recordings since 2026-12-25 11:00"),
+    (None, 0, "no recordings"),
+    (camera.CameraError("garage: away"), 1, "failed: garage: away"),
+])
+def test_status_prints_since_when_it_has_recordings(monkeypatch, capsys, since, code, line):
+    """leak-check-once-v1/AC-13: a failure here does not hide the other values."""
+    def recorded_since(self) -> datetime | None:
+        if isinstance(since, Exception):
+            raise since
+        return since
+
+    monkeypatch.setattr(camera.Camera, "recorded_since", recorded_since, raising=False)
+    monkeypatch.setattr(camera.Camera, "light", lambda self: True)
+    monkeypatch.setattr(camera.Camera, "volume", lambda self: 40)
+    monkeypatch.setattr(camera.Camera, "picture", lambda self: np.full((4, 4, 3), 100, dtype=np.float32))
+    monkeypatch.setattr(sys, "argv", ["camera.py", "status"])
+    assert camera.main() == code
+    status, recordings = capsys.readouterr().out.splitlines()
+    assert "light on, volume 40" in status
+    assert recordings == line
 
 
 @pytest.mark.parametrize("value", [[], ["5"], ["1441"], ["30.5"], ["-30"], ["abc"]])

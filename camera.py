@@ -1,6 +1,6 @@
 """One ICSee / Xiongmai camera as a sensor (picture, sound) and an actuator (light, volume, speaker).
 
-  python camera.py status                 light mode, volume, picture brightness
+  python camera.py status                 light mode, volume, picture brightness, since when it has recordings
   python camera.py light on|off           the camera's white light
   python camera.py volume <0-100>         speaker volume
   python camera.py beep [seconds]         test tone through the camera speaker
@@ -57,6 +57,7 @@ PACKET_HEAD = "BB2xII2xHI"
 FILE_QUERY, PLAY_CLAIM, PLAY_START_STOP, PLAY_DATA = 1440, 1424, 1420, 1426  # the recordings on the camera's own card
 FOUND_CODES, NO_FILE_CODES = (OK, 110, 111), (109, 119)
 TIME_FORMAT = DVRIPCam.DATE_FORMAT
+STORAGE_QUERY, NO_TIME = 1020, "0000-00-00 00:00:00"  # the time of a partition without a recording
 LOOK_BEFORE, LOOK_AFTER = timedelta(minutes=10), timedelta(minutes=1)  # a recording is 5 minutes long
 FILE_END_MARGIN = timedelta(seconds=20)  # a start nearer to the file's end may have no keyframe behind it
 STORED_FETCH_S, STORED_DECODE_S = 30, 30
@@ -229,8 +230,6 @@ class Camera:
     def _fetch_stored(self, at: datetime) -> tuple[bytes, datetime] | None:
         """About 19 s of recorded video from `at` on, and the start that was asked for on the camera's clock."""
         with DeadlineSocket(STORED_FETCH_S) as link, self._control(link) as cam:
-            if cam.alive:  # the library's keep-alive would read and send on this connection during the transfer
-                cam.alive.cancel()
             camera_now = cam.get_time()
             moment = at - (datetime.now() - camera_now)
             reply = cam.send(FILE_QUERY, {"Name": "OPFileQuery", "OPFileQuery": {
@@ -271,6 +270,34 @@ class Camera:
                 cam.send(PLAY_START_STOP, request("DownloadStop"), wait_response=False)
             return bytes(video), start
 
+    def recorded_since(self) -> datetime | None:
+        """Start of the oldest recording on the card (local PC time, no zone); newer time can still be missing.
+
+        None: the camera has no storage or nothing on it. Only reads; one more try after an error, 30 s for both.
+        """
+        end = time.monotonic() + STORED_FETCH_S
+        try:
+            return self._oldest_recording(STORED_FETCH_S)
+        except CameraError:
+            return self._oldest_recording(end - time.monotonic())
+
+    def _oldest_recording(self, seconds: float) -> datetime | None:
+        with DeadlineSocket(seconds) as link, self._control(link) as cam:
+            camera_now = cam.get_time()
+            behind = datetime.now() - camera_now
+            reply = cam.send(STORAGE_QUERY, {"Name": "StorageInfo", "SessionID": f"0x{cam.session:08X}"})
+            if reply.get("Ret") != OK:
+                raise CameraError(f"{self.label}: storage information refused (code {refusal_code(reply)})")
+            partitions = [(int(part["TotalSpace"], 16), part["OldStartTime"])
+                          for disk in reply["StorageInfo"] or [] for part in disk["Partition"]]
+            size, oldest = max(partitions, default=(0, NO_TIME))
+            if not size or oldest == NO_TIME:
+                return None
+            since = datetime.strptime(oldest, TIME_FORMAT)
+            if since > camera_now:
+                raise CameraError(f"{self.label}: oldest recording is in the future")
+            return since + behind
+
     # --- actuator -----------------------------------------------------------------------------
 
     @contextmanager
@@ -282,6 +309,10 @@ class Camera:
                 if link:  # in place of the library's connect(), which has no time limit and hides lost connections
                     link.connect((cam.ip, cam.port))
                     cam.socket, cam.socket_send, cam.socket_recv = link, link.sendall, link.recv
+                    # one keep-alive, as at every login, but never the library's timer: it would read and send on this
+                    # connection beside the caller, and a wait of its own for the library's lock has no time limit
+                    cam.keep_alive = lambda: cam.send(
+                        cam.QCODES["KeepAlive"], {"Name": "KeepAlive", "SessionID": f"0x{cam.session:08X}"})
                 if not cam.login():
                     raise CameraError(f"{self.label}: control port refused the login")
                 yield cam
@@ -419,6 +450,8 @@ def main() -> int:
         if args.command == "status":
             print(f"{cam.label} ({cam.ip}): light {'on' if cam.light() else 'off'}, volume {cam.volume()}, "
                   f"picture brightness {to_grey(cam.picture()).mean():.0f} (under {DARK_BRIGHTNESS} = dark)")
+            since = cam.recorded_since()
+            print(f"recordings since {since:%Y-%m-%d %H:%M}" if since else "no recordings")
         elif args.command == "light":
             on = cam.light(args.value == "on")
             time.sleep(LIGHT_SETTLE_S)

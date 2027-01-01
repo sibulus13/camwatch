@@ -10,6 +10,7 @@ import pytest
 import camera
 import config
 import rules
+import scan
 import towels
 import view
 import watch
@@ -57,8 +58,8 @@ def test_section_must_be_wet_twice_to_count_as_first():
     dry = [[0.0] * towels.SECTIONS for _ in range(towels.SECTIONS)]
     soaked = [row[:] for row in dry]
     soaked[3][0] = 0.9
-    assert watch.wettest_new_section(soaked, dry) is None
-    assert watch.wettest_new_section(soaked, soaked) == (3, 0)
+    assert scan._wettest_section(soaked, dry) is None
+    assert scan._wettest_section(soaked, soaked) == (3, 0)
 
 
 def test_wet_against_dry_ignores_a_room_that_got_brighter():

@@ -22,7 +22,7 @@ One login: message `1020` with `Name` `"StorageInfo"`, and one file list (`1440`
 | The oldest files | clips of about 15 seconds, not the 5-minute files of today |
 
 - **The card shows no space left and the camera still records, so it overwrites.** That is an inference; an overwrite was not seen.
-- **72 days is not what to plan with.** The old part holds short clips. The 5-minute files take about 9.4 MB each ([earlier probe, P1](../../watch-replay-v1/evidence/probe.md)), so about 2,700 MB a day, and 29,405 MB hold **about 10 days**. A daily check is a tenth of that.
+- **72 days is not what to plan with.** The old part holds short clips. The 5-minute files take about 9.4 MB each ([earlier probe, P1](../../watch-replay-v1/evidence/probe.md)), so about 2,700 MB a day, and 29,405 MB hold **about 10 days**. That is calculated, not observed. A read-only check on 2027-01-01 found stored pictures back to 36 hours and none at 48 hours or older, most likely because recording began recently. So at least 36 hours are observed; a daily check is inside both, and the pilot measures it again.
 - `OldStartTime` is the start of the oldest file, not a promise that everything since then was recorded.
 
 **Not proven:** the order in which old files are overwritten; whether both kinds of recording share one limit; another camera model.
