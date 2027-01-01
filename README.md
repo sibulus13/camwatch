@@ -1,6 +1,11 @@
-# camwatch
+# homecue
 
-Turn a cheap Wi-Fi camera into a sensor and an actuator: watch for one thing, prove it on video, alert a phone, and act back through the camera's own light and speaker.
+A home device acts on a cue and tells your phone. Two parts today:
+
+- **Camera watch** (this page): turn a cheap Wi-Fi camera into a sensor and an actuator: watch for one thing, prove it on video, alert a phone, and act back through the camera's own light and speaker.
+- **Robot meet** ([`robot-meet/`](robot-meet/README.md)): a Home Assistant package that drives a robot vacuum to a point on a schedule and alerts you when it is there.
+
+The repo was named `camwatch` until 2027-01-01; work items and task names keep that name.
 
 ```mermaid
 flowchart LR

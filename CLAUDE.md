@@ -1,4 +1,4 @@
-# camwatch
+# homecue (named camwatch until 2027-01-01)
 
 deploymentTier: pre-traffic
 
