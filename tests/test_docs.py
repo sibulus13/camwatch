@@ -26,6 +26,7 @@ TEXT_KINDS = {
         rf"(?:(?<![A-Za-z\\])|{ESCAPED})[A-Za-z]:(?![\\/]+Program Files\b)[\\/]"
         rf"|(?:(?<![\w./\\~<>)}}\]*-])|{ESCAPED})/[A-Za-z]/"),
     "home folder": re.compile(r"[\\/](?:home|Users)[\\/]+[\w.-]"),
+    "WSL drive mount": re.compile(r"/mnt/[A-Za-z](?![\w-])"),
     "network share": re.compile(
         r"(?<![\w:\\.)}\]])(?:\\\\){1,2}\w[\w.$-]*\\{1,2}[\w$]"
         r"|(?<![\w:/\\.)}\]*])//\w[\w.$-]*/[\w$]"),
@@ -100,6 +101,7 @@ TEXT_SAMPLES = {
         "drive path", '"C' + ":" + BACK + 'Program Files" "D' + ":" + BACK + 'work"'),
     "home folder, Linux": ("home folder", "/home" + "/sam/x"),
     "home folder, macOS": ("home folder", "/Users" + "/sam"),
+    "WSL drive mount": ("WSL drive mount", "bash /mnt/" + "d/work/x.sh"),
     "network share": ("network share", BACK * 2 + "nas" + BACK + "media"),
     "network share, doubled backslash": ("network share", '"' + BACK * 4 + "nas" + BACK * 2 + 'media"'),
     "network share, slash": ("network share", "open /" + "/nas/media"),
@@ -143,12 +145,12 @@ HARMLESS = [
     "https://example.org/a/b and rtsp://{host}:554/x, on http://127.0.0.1:8765/",
     "Copyright (c) 2026 some-account, on 8.8.8.8, at 12:30:00",
     r"a pattern such as \d\d:\d\d or [\w:\\]",
-    "/home/<name>, light on|off, a/b/c, <br/>",
+    "/home/<name>, /mnt/<drive>/x, light on|off, a/b/c, <br/>",
 ]
 
 
 def test_published_files_hold_nothing_personal():
-    """camwatch-v1/AC-15"""
+    """camwatch-v1/AC-15, robot-meet-v1/AC-6"""
     paths = published_files()
     assert ROOT / "README.md" in paths
     found = [p for path in paths for p in problems(path.relative_to(ROOT).as_posix(), path.read_bytes())]

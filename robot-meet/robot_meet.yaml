@@ -1,0 +1,63 @@
+# A robot vacuum drives to a meeting point on a schedule, then a phone alert says how it went.
+# Every setting is a key in Home Assistant's own secrets.yaml (see secrets.example.yaml). Nothing to edit here.
+automation:
+  - id: robot_meet
+    alias: Robot meet  # Home Assistant names the entity after this: automation.robot_meet
+    description: Drives the robot to the meeting point, then sends one alert for every outcome.
+    mode: single
+    trigger:
+      - platform: time
+        at: !secret robot_meet_time
+    condition:
+      - condition: time
+        weekday: !secret robot_meet_days
+    variables:
+      robot: !secret robot_meet_entity
+      map_entity: !secret robot_meet_map_entity
+      target_x: !secret robot_meet_x
+      target_y: !secret robot_meet_y
+      near_mm: !secret robot_meet_tolerance_mm
+    action:
+      - if:
+          - condition: template
+            value_template: "{{ not is_state(robot, 'docked') }}"
+        then:
+          - service: shell_command.robot_meet_alert
+            data:
+              python: !secret robot_meet_alert_python
+              title: !secret robot_meet_skipped_title
+              insight: !secret robot_meet_skipped_text
+          - stop: "robot not docked"
+      - service: dreame_vacuum.vacuum_goto
+        target:
+          entity_id: "{{ robot }}"
+        data:
+          x: "{{ target_x }}"
+          y: "{{ target_y }}"
+        continue_on_error: true
+      - wait_template: >-
+          {% set p = state_attr(map_entity, 'vacuum_position') %}
+          {{ is_state(robot, 'idle') and p is not none
+             and (p.x - target_x) | abs < near_mm and (p.y - target_y) | abs < near_mm }}
+        timeout: "00:05:00"
+        continue_on_timeout: true
+      - if:
+          - condition: template
+            value_template: "{{ wait.completed }}"
+        then:
+          - service: shell_command.robot_meet_alert
+            data:
+              python: !secret robot_meet_alert_python
+              title: !secret robot_meet_ready_title
+              insight: !secret robot_meet_ready_text
+        else:
+          - service: shell_command.robot_meet_alert
+            data:
+              python: !secret robot_meet_alert_python
+              title: !secret robot_meet_lost_title
+              insight: !secret robot_meet_lost_text
+
+shell_command:
+  # `env` comes first because Home Assistant never fills in a template in the first word of a command.
+  robot_meet_alert: >-
+    env "{{ python }}" -c "import sys; from telefi import envelope, publish; publish(envelope(source='robot-meet', kind='result', severity='critical', title=sys.argv[1], insight=sys.argv[2], dedup_key='robot-meet-' + sys.argv[3]))" "{{ title }}" "{{ insight }}" "{{ now().strftime('%Y%m%d%H%M%S') }}"

@@ -62,6 +62,10 @@ It answers one question: **where does water enter a room first?** Lay paper towe
 
 Local only: no cloud, no account, no vendor app in the loop.
 
+## A robot that meets you
+
+[`robot-meet/`](robot-meet/README.md) is a separate part for Home Assistant: a robot vacuum of the Dreame family drives to a meeting point on a schedule, and a phone alert says whether it got there. It shares the alert service and the hidden starter with the rest, no Python code.
+
 ## Tested hardware
 
 | Device | What works |
@@ -158,7 +162,7 @@ How far it reaches today, stated plainly:
 - The checks stop web pages, not programs: any program or other user on this PC can read the picture and stop the viewer.
 - The password is sent to whatever address the config names. Read `host`, `rtsp_url`, `password_var` and `env_file` before using a config someone else wrote.
 - Error messages and logs never contain the stream address or the password.
-- In `requirements.txt` the camera library, the ffmpeg build, numpy, pillow and jsonschema are pinned to exact versions; `telefi` and `pytest` are version ranges.
+- In `requirements.txt` the camera library, the ffmpeg build, numpy, pillow and jsonschema are pinned to exact versions; `telefi`, `pytest` and `pyyaml` (used by the tests only) are version ranges.
 
 ## Limits
 
@@ -169,6 +173,7 @@ How far it reaches today, stated plainly:
 - The viewer takes any program already on its port for a running viewer and opens the page on it. If another page appears, change `viewer_port`.
 - The watch switches the camera light on in the dark and never off again. Switch it off with `python camera.py light off`.
 - Nothing stops two copies of `rules.py` started by hand: each reads the camera and sends its own alerts.
+- `robot-meet` runs only while the computer is on and awake, and its scripts are for Home Assistant in WSL ([its limits](robot-meet/README.md#limits)).
 
 ## Status and what remains
 
