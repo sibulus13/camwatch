@@ -270,6 +270,117 @@ def test_hidden_starter_passes_the_folder_and_the_exit_code(tmp_path):
     assert done.returncode == 3
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows Script Host")
+@pytest.mark.parametrize("line, code, expected", [
+    pytest.param("REFUSED: already running, pid 7", 1, 0, id="already running"),
+    pytest.param("STARTED: pid 7, http://localhost:8123", 0, 0, id="started"),
+    pytest.param("REFUSED: a hass process from x runs without a pid file: 7", 1, 1, id="no pid file"),
+    pytest.param("FAILED: process 7 exited", 2, 2, id="start failed"),
+    pytest.param("REFUSED: already running, pid 7", 3, 3, id="another exit code"),
+])
+def test_wake_starter_accepts_only_a_running_copy(tmp_path, line, code, expected):
+    """robot-meet-v1/AC-8: the path of the wake task, with a stand-in that answers for wsl.exe."""
+    assert 'echo "REFUSED: already running, pid ' in (PART / "start.sh").read_text(encoding="utf-8")
+    shutil.copy(PART / "ensure-ha.cmd", tmp_path)
+    starter = (PART / "start-ha.cmd").read_bytes()
+    (tmp_path / "start-ha.cmd").write_bytes(starter.replace(b"\nwsl.exe ", b'\ncall "%~dp0answer.cmd" '))
+    (tmp_path / "answer.cmd").write_bytes(
+        f'@echo off\r\n>"%~dp0got.txt" echo %*\r\necho {line}\r\nexit /b {code}\r\n'.encode())
+    done = subprocess.run(["wscript.exe", "//B", "//Nologo", str(ROOT / "scripts/run-hidden.vbs"),
+                           str(tmp_path / "ensure-ha.cmd"), "My-Distro", "my/folder"],
+                          env={**os.environ, "TEMP": str(tmp_path)}, timeout=RUN_TIMEOUT_S)
+    assert (tmp_path / "got.txt").read_text().split() == "-d My-Distro --cd ~ bash my/folder/start.sh".split()
+    assert done.returncode == expected
+    assert list(tmp_path.glob("robot-meet-*")) == []  # its temporary file is gone
+
+
+# Runs register-wake-task.ps1 with a stand-in for everything that reaches the system. The module is loaded first:
+# loaded later, its own functions would replace the stand-ins and register a real task.
+WAKE_HARNESS = r"""
+param($Script, $Days, $At, $Result, $Status, $Copies, $Timers, $Unattended)
+$ErrorActionPreference = 'Stop'
+Import-Module ScheduledTasks
+function Register-ScheduledTask { param($TaskName, $Action, $Trigger, $Settings, [switch]$Force, $Description)
+    [Console]::WriteLine("TASK " + (ConvertTo-Json -Compress @{
+        name = $TaskName; run = $Action.Execute; arguments = $Action.Arguments
+        days = $Trigger.DaysOfWeek; start = $Trigger.StartBoundary; wake = $Settings.WakeToRun
+        hidden = $Settings.Hidden; late = $Settings.StartWhenAvailable; limit = $Settings.ExecutionTimeLimit
+        instances = "$($Settings.MultipleInstances)" })) }
+function Start-ScheduledTask { param($TaskName) [Console]::WriteLine("RUN $TaskName") }
+function Get-ScheduledTask { param($TaskName) @{ State = 'Ready' } }
+function Get-ScheduledTaskInfo { param($TaskName) @{ LastTaskResult = [int]$Result } }
+function Start-Sleep { param($Seconds) }
+function Invoke-WebRequest { param($Uri, [switch]$UseBasicParsing, $TimeoutSec) @{ StatusCode = [int]$Status } }
+function wsl.exe { [Console]::WriteLine("WSL $args"); $Copies }
+function powercfg { $value = if ($args -contains 'RTCWAKE') { $Timers } else { $Unattended }
+    "    Current AC Power Setting Index: $value"; "    Current DC Power Setting Index: 0x00000000" }
+foreach ($name in 'Register-ScheduledTask', 'Start-ScheduledTask', 'wsl.exe', 'powercfg') {
+    $found = Get-Command $name
+    if ($found.CommandType -ne 'Function' -or $found.Module) { throw "no stand-in for $name" } }
+& $Script -Distro 'My-Distro' -Folder 'my/folder' -Days $Days -At $At
+exit $LASTEXITCODE
+"""
+
+
+def register_wake(tmp_path: Path, days="Monday,Sunday", at="09:50", result="0", status="200", copies="1",
+                  timers="0x00000001", unattended="0x00000000") -> subprocess.CompletedProcess:
+    harness = tmp_path / "harness.ps1"
+    harness.write_text(WAKE_HARNESS, encoding="ascii")
+    return subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(harness),
+                           str(PART / "register-wake-task.ps1"), days, at, result, status, copies, timers, unattended],
+                          capture_output=True, text=True, timeout=RUN_TIMEOUT_S)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell")
+def test_wake_task_wakes_the_computer_and_leaves_home_assistant_alone(tmp_path):
+    """robot-meet-v1/AC-8"""
+    done = register_wake(tmp_path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    lines = done.stdout.splitlines()
+    [task] = [json.loads(line[5:]) for line in lines if line.startswith("TASK ")]
+    assert task["name"] == "Camwatch_RobotMeetWake" and task["run"] == "wscript.exe"
+    assert re.fullmatch(r'//B //Nologo ".+.scripts.run-hidden\.vbs" ".+.robot-meet.ensure-ha\.cmd" '
+                        r'"My-Distro" "my/folder"', task["arguments"])
+    assert task["days"] == 2 + 1  # Monday and Sunday
+    # No zone at the end: with one, the task keeps its UTC time and is an hour off after a clock change.
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT09:50:00", task["start"])
+    assert task["wake"] and task["hidden"] and task["late"]
+    assert (task["limit"], task["instances"]) == ("PT10M", "IgnoreNew")
+    assert lines.count("RUN Camwatch_RobotMeetWake") == 1
+    assert [line for line in lines if line.startswith("WSL ")] == [
+        "WSL -d My-Distro --exec pgrep -fc my/folder/venv/bin/hass"]  # it only counts: no stop, no start
+    assert lines[-1].startswith("PASS: ") and "WARNING" not in done.stdout
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell")
+@pytest.mark.parametrize("change, expected, code", [
+    pytest.param({"result": "2"}, "FAILED: task finished=True result=2", 1, id="task failed"),
+    pytest.param({"status": "503"}, "FAILED: page status 503", 1, id="page does not answer"),
+    pytest.param({"copies": "2"}, "FAILED: page status 200, copies 2", 1, id="two copies"),
+    pytest.param({"timers": "0x00000000"}, "WARNING: wake timers", 0, id="wake timers off"),
+    pytest.param({"timers": "0x00000002"}, "WARNING: wake timers", 0, id="important wake timers only"),
+    pytest.param({"unattended": "0x00000078"}, "WARNING: after a wake Windows sleeps again in 120 s", 0,
+                 id="sleeps again before the run"),
+])
+def test_wake_task_says_what_is_wrong(tmp_path, change, expected, code):
+    """robot-meet-v1/AC-8"""
+    done = register_wake(tmp_path, **change)
+    assert expected in done.stdout, done.stdout + done.stderr
+    assert done.returncode == code
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell")
+@pytest.mark.parametrize("change, name", [
+    ({"days": "Mon"}, "Days"), ({"days": "Monday,Someday"}, "Days"), ({"days": "Monday;Sunday"}, "Days"),
+    ({"at": "9:50"}, "At"), ({"at": "24:00"}, "At"), ({"at": "09:50:00"}, "At"),
+])
+def test_wake_task_refuses_bad_days_and_times(tmp_path, change, name):
+    """robot-meet-v1/AC-8"""
+    done = register_wake(tmp_path, **change)
+    assert done.returncode != 0 and f"'{name}'" in done.stderr, done.stdout + done.stderr
+    assert "TASK" not in done.stdout and "RUN" not in done.stdout
+
+
 # ---- AC-2 and AC-7: a real Home Assistant
 
 

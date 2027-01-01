@@ -178,7 +178,7 @@ How far it reaches today, stated plainly:
 - The viewer takes any program already on its port for a running viewer and opens the page on it. If another page appears, change `viewer_port`.
 - The watch switches the camera light on in the dark and never off again. Switch it off with `python camera.py light off`.
 - Nothing stops two copies of `rules.py` started by hand: each reads the camera and sends its own alerts.
-- `robot-meet` runs only while the computer is on and awake, and its scripts are for Home Assistant in WSL ([its limits](robot-meet/README.md#limits)).
+- `robot-meet` runs only while the computer is awake (a task can wake it from sleep, not from shutdown), and its scripts are for Home Assistant in WSL ([its limits](robot-meet/README.md#limits)).
 
 ## Status and what remains
 

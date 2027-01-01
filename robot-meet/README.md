@@ -45,10 +45,25 @@ A robot vacuum waits at a door or a landing at a set time, so a person can pick 
    ```powershell
    powershell -ExecutionPolicy Bypass -File robot-meet/register-task.ps1 -Distro <distro> -Folder <folder>
    ```
+7. **Wake the computer for it.** Home Assistant skips a start time it slept through. This registers a hidden weekly task named `Camwatch_RobotMeetWake`, which wakes the computer and starts Home Assistant if it does not run. Give the days of `robot_meet_days` as full English names, and a time about 10 minutes before `robot_meet_time`. It runs the task once, stops nothing, and prints `PASS` or `FAILED`.
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File robot-meet/register-wake-task.ps1 -Distro <distro> -Folder <folder> -Days <day,day> -At <HH:mm>
+   ```
+
+   - Waking works from sleep and hibernate. It does not work from shutdown, and by default not on battery.
+   - After such a wake, Windows can go back to sleep after about 2 minutes when nobody uses the computer. The script warns when this setting is too short. To keep the computer awake for 20 minutes instead:
+
+     ```powershell
+     powercfg /setacvalueindex SCHEME_CURRENT SUB_SLEEP UNATTENDSLEEP 1200
+     powercfg /setactive SCHEME_CURRENT
+     ```
+
+   - After a change of the days or the time in `secrets.yaml`, run this step again.
 
 Start and stop by hand: `wsl -d <distro> --cd ~ bash <folder>/start.sh`, and the same with `stop.sh`. A second start is refused. After a change in `secrets.yaml`, run step 4 again.
 
-To remove it: delete `config/packages/robot_meet.yaml`, restart Home Assistant, and run `Unregister-ScheduledTask -TaskName Camwatch_HomeAssistant`.
+To remove it: delete `config/packages/robot_meet.yaml`, restart Home Assistant, and run `Unregister-ScheduledTask` with `-TaskName Camwatch_HomeAssistant`, and again with `-TaskName Camwatch_RobotMeetWake`.
 
 ## Safety
 
@@ -58,7 +73,7 @@ To remove it: delete `config/packages/robot_meet.yaml`, restart Home Assistant, 
 
 ## Limits
 
-- The computer must be on and awake at the start time. If it is not, there is no run and no alert.
+- The computer must be awake at the start time. Step 7 wakes it from sleep or hibernate. If it is shut down or still asleep, there is no run and no alert.
 - The scripts are for Home Assistant in WSL. The package file works in any installation that can run the alert command.
 - A wrong entity name or a point the robot cannot reach is not caught before a run. That run ends in the "lost" alert.
 - The robot's map must be the one your point was measured on. This part does not switch maps.
@@ -73,3 +88,4 @@ To remove it: delete `config/packages/robot_meet.yaml`, restart Home Assistant, 
 | `apply.sh` | check, install, restart |
 | `start.sh`, `stop.sh` | run exactly one Home Assistant; `apply.sh` copies them into its folder |
 | `register-task.ps1`, `start-ha.cmd` | start at logon without a window |
+| `register-wake-task.ps1`, `ensure-ha.cmd` | wake the computer before the start time and make sure Home Assistant runs |

@@ -47,7 +47,7 @@ flowchart LR
     W -->|no or<br/>failed| L["alert: lost"]
 ```
 
-If the computer is off or asleep at that time, there is no run and no alert. The README says so.
+If the computer is off or asleep at that time, there is no run and no alert. The README says so. A weekly task wakes it from sleep or hibernate shortly before.
 
 ## What already exists
 
@@ -92,6 +92,7 @@ Alert texts may hold `{{ states(robot) }}`. They must not hold a double quote or
 | shell command | `robot_meet_alert`, called with `python`, `title`, `insight` |
 | TeleFi envelope | source `robot-meet`, kind `result`, severity `critical`, key `robot-meet-<time to the second>` |
 | logon task | `Camwatch_HomeAssistant` |
+| wake task | `Camwatch_RobotMeetWake` |
 
 ### Commands
 
@@ -102,8 +103,10 @@ Alert texts may hold `{{ states(robot) }}`. They must not hold a double quote or
 | `apply.sh <folder> [--no-restart]` | checks, installs, restarts | 0; or 1 and one line `REFUSED: <reason>`, with nothing changed. A failed restart passes on the code of `start.sh` or `stop.sh` |
 | `start.sh`, `stop.sh` | as today; the folder is the one the script lies in | as today; `start.sh` refuses a second copy |
 | `register-task.ps1 -Distro <name> -Folder <folder>` | registers the logon task and proves it with one real start | `PASS` or `FAILED` line |
+| `register-wake-task.ps1 -Distro <name> -Folder <folder> -Days <day,day> -At <HH:mm>` | registers the weekly wake task and proves it with one run that stops nothing | `PASS` or `FAILED` line; a `WARNING` line for a power setting that defeats the wake |
+| `ensure-ha.cmd <name> <folder>` | runs `start-ha.cmd` | 0 when Home Assistant was started or `start.sh` answers `REFUSED: already running`; any other exit code as it is |
 
-Both parameters are required and accept only letters, digits and `. _ - /`. The task stores them, so no file here holds them. `start-ha.cmd` receives them from the task and runs `wsl.exe -d <name> --cd ~ bash <folder>/start.sh`.
+All parameters are required. The name and the folder accept only letters, digits and `. _ - /`, the days only full English day names, the time only `HH:mm`. The task stores them, so no file here holds them. `start-ha.cmd` receives them from the task and runs `wsl.exe -d <name> --cd ~ bash <folder>/start.sh`.
 
 **`apply.sh`, in order:**
 
@@ -128,6 +131,7 @@ Tests are silent and move nothing. "Live switch" marks a test that needs a real 
 | AC-5 | alerts | the steps of the package; its alert code run with `publish` replaced, a text with an emoji and an apostrophe | each of the three ends in the run diagram has exactly one alert; the go-to has `continue_on_error`, the wait has `00:05:00` and `continue_on_timeout`; `publish` gets a valid envelope with both texts intact and source `robot-meet` | an end without an alert, or a changed text | `tests/test_robot_meet.py::test_every_outcome_sends_one_alert` |
 | AC-6 | nothing personal | every file git would publish; a planted path under a WSL drive mount, built from parts; a file `robot-meet/secrets.yaml` | the scan is clean, reports the planted path, and git ignores the file | a find, a missed sample, or a file git would add | `tests/test_docs.py::test_published_files_hold_nothing_personal`, `tests/test_robot_meet.py::test_private_settings_stay_out_of_git` |
 | AC-7 | switch-over; live switch | the live copy after the switch | first, and before anything else, exactly one Home Assistant process runs (the test never starts one); the newest recorded state of `automation.robot_meet` is `on` and newer than the process start; the package resolves to the values in the live `secrets.yaml`; exactly one automation in the config calls the go-to; `start.sh` answers `REFUSED` with the process unchanged | `off` or old, another value, two automations, no process or two; a failure names keys and counts, never a value | `tests/test_robot_meet.py::test_live_copy_runs_this_package_once` |
+| AC-8 | wake task | `ensure-ha.cmd` through the hidden starter, with a stand-in for `wsl.exe`; `register-wake-task.ps1` with a stand-in for every command that reaches the system | only `REFUSED: already running` with exit code 1 becomes 0; the task is weekly, hidden, wakes the computer, starts late if missed, and has a local start time; `PASS` needs task result 0, page status 200 and one process; wake timers that are off give a `WARNING`; a bad day or time registers nothing | another failure becomes 0, a start time with a time zone, a `PASS` without one of the three, or a task from a bad value | `tests/test_robot_meet.py::test_wake_starter_accepts_only_a_running_copy`, `tests/test_robot_meet.py::test_wake_task_wakes_the_computer_and_leaves_home_assistant_alone`, `tests/test_robot_meet.py::test_wake_task_says_what_is_wrong`, `tests/test_robot_meet.py::test_wake_task_refuses_bad_days_and_times` |
 
 ## Outcomes
 
@@ -138,7 +142,7 @@ Tests are silent and move nothing. "Live switch" marks a test that needs a real 
 | dependency fails | L3 | a failed go-to still ends in the "lost" alert | AC-5 |
 | timeout | L3 | a robot that never arrives ends in the "lost" alert after 5 minutes | AC-5 |
 | crash mid-step | L3 | the check runs on a temporary folder, so an unfinished install leaves the earlier package | AC-4 |
-| concurrent actor | L3 | a second start is refused | AC-7 |
+| concurrent actor | L3 | a second start is refused, and the wake task takes that for success (the refusal itself: AC-7) | AC-8 |
 | duplicate or replay | L3 | installing twice gives the same result; the old and new schedule never both run | AC-7 |
 | arrival channel | L3 | settings arrive only through `secrets.yaml` | AC-1 |
 | performance or cost | L1 | one short run on a few days a week | - |
@@ -232,3 +236,7 @@ Standing preferences applied: every tunable value in one file; extension only wh
 | 2027-01-01 | correction | implement | the logon task's proof waits up to 6 minutes, not 3, and also fails when `stop.sh` fails | `start.sh` itself waits up to 5 minutes, so a slow first start was reported as failed | builder | none: registering a task is a live step |
 | 2027-01-01 | scope added | implement | `pyyaml` in `requirements.txt`, and `tests/live_check.py` | the tests read YAML; the live comparison needs Home Assistant's own Python | builder | `tests/test_robot_meet.py::test_package_example_and_contract_name_the_same_keys` |
 | 2027-01-01 | scope added | implement | tests for the line endings and for the hidden starter's arguments and exit code | the scripts cross three shells, each with its own rules, and no criterion covered that | builder | `tests/test_robot_meet.py::test_scripts_have_the_line_endings_their_shell_needs`, `tests/test_robot_meet.py::test_hidden_starter_passes_the_folder_and_the_exit_code` |
+| 2027-01-01 | scope added | implement | `register-wake-task.ps1`, `ensure-ha.cmd`, the task `Camwatch_RobotMeetWake`, AC-8 and a step in the guide | the computer may be asleep at the start time, and Home Assistant does not run a missed slot | maintainer | `tests/test_robot_meet.py::test_wake_starter_accepts_only_a_running_copy`, `tests/test_robot_meet.py::test_wake_task_wakes_the_computer_and_leaves_home_assistant_alone`, `tests/test_robot_meet.py::test_wake_task_says_what_is_wrong`, `tests/test_robot_meet.py::test_wake_task_refuses_bad_days_and_times` |
+| 2027-01-01 | correction | implement | the wake task's start time is stored without a time zone | the cmdlet stores it in UTC, so the wake would be an hour off after a clock change | builder's probe | `tests/test_robot_meet.py::test_wake_task_wakes_the_computer_and_leaves_home_assistant_alone` |
+| 2027-01-01 | correction | implement | the wake timer warning also appears for the setting "Important Wake Timers Only" | that setting does not let an ordinary task wake the computer | builder | `tests/test_robot_meet.py::test_wake_task_says_what_is_wrong` |
+| 2027-01-01 | scope added | implement | a second warning, and a command in the guide, when Windows sleeps again within 15 minutes of an unattended wake | this hidden power setting is 2 minutes on the tested computer, shorter than the 10 minutes between the wake and the start time | builder's probe | `tests/test_robot_meet.py::test_wake_task_says_what_is_wrong` |
