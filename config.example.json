@@ -38,5 +38,13 @@
       "A": [[100, 150], [200, 150], [200, 250], [100, 250]],
       "B": [[300, 150], [500, 150], [500, 250], [300, 250]]
     }
+  },
+  "robot_meet": {
+    "home_assistant_url": "http://localhost:8123",
+    "token_var": "HOME_ASSISTANT_TOKEN",
+    "robot": "vacuum.my_robot",
+    "days": ["mon"],
+    "time": "10:00",
+    "run_folder": "run/robot-meet"
   }
 }

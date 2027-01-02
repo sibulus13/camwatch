@@ -135,7 +135,7 @@ The first line removes the task and ends a check that is running from this folde
 
 ## A robot that meets you
 
-[`robot-meet/`](robot-meet/README.md) is a separate part for Home Assistant: a robot vacuum of the Dreame family drives to a meeting point on a schedule, and a phone alert says whether it got there. It shares the alert service and the hidden starter with the rest, no Python code.
+[`robot-meet/`](robot-meet/README.md) is a separate part for Home Assistant: a robot vacuum of the Dreame family drives to a meeting point on a schedule, and a phone alert says whether it got there. It shares the alert service and the hidden starter with the rest. `robot_record.py` writes down how each scheduled run went ([how](robot-meet/README.md#record-each-run)).
 
 ## Tested hardware
 
@@ -176,6 +176,7 @@ Alerts go through [TeleFi](https://pypi.org/project/telefi/) (Telegram); set it 
 | Forget the state, then one run | `python watch.py --reset` |
 | Rehearsal: one run over the last 2 hours; alerts are written to the log, not sent | `python watch.py --test` |
 | Register the scheduled task, or remove it | `scripts/register-task.ps1`, `scripts/register-task.ps1 -Remove` ([how](#when-it-runs)) |
+| Write down how the robot's last scheduled run went | `python robot_record.py` ([how](robot-meet/README.md#record-each-run)) |
 | Live look in the browser | `python view.py` (page at `http://127.0.0.1:8765/`) |
 | Tests | `python -m pytest -q` |
 
@@ -199,6 +200,7 @@ What crosses between the parts is written down in the [contracts](docs/work/camw
 | `watch.py` | one run of the leak check, its state and its lock |
 | `scan.py` | the search: which recorded minutes to look at, and when water came; no camera, no files |
 | `runfile.py` | the run file |
+| `robot_record.py` | the run file of the robot's last scheduled run, read from Home Assistant |
 | `contracts/run.v1.json` | the schema of the run file |
 | `scripts/register-task.ps1` | the scheduled task, and the proof that it works |
 | `notify.py` | phone alert |

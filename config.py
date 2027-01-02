@@ -1,9 +1,9 @@
-"""The one place site settings come from: cameras, towel zones, ports, and where the password lives.
+"""The one place site settings come from: cameras, towel zones, ports, the robot's schedule, and where secrets live.
 
 Reads `config.json` beside this file (copy `config.example.json`), or the file named by the
 CAMWATCH_CONFIG environment variable. `config.json` is git-ignored: it describes one home.
-The camera password is never in the config: it comes from an environment variable, or from
-the `.env` file the config points to.
+The camera password and the Home Assistant token are never in the config: each comes from an environment
+variable, or from the `.env` file the config points to.
 
 The file must match `contracts/config.v1.json`; rules are checked by `rules.py`. No message quotes a
 value from the config, because a stream address can hold a password.
@@ -22,6 +22,7 @@ HERE = Path(__file__).resolve().parent
 SCHEMA_FILE = HERE / "contracts" / "config.v1.json"
 CONFIG_VAR = "CAMWATCH_CONFIG"
 DEFAULT_PASSWORD_VAR = "CAMERA_PASSWORD"
+DEFAULT_TOKEN_VAR = "HOME_ASSISTANT_TOKEN"
 # Xiongmai / ICSee stream address; another brand sets "rtsp_url" on its camera entry
 DEFAULT_RTSP_URL = "rtsp://{host}:554/user={user}&password={password}&channel=1&stream=0.sdp?real_stream"
 PLACEHOLDER = re.compile(r"\{(host|user|password)\}")
@@ -73,6 +74,7 @@ def find_problem(config: object) -> tuple[tuple, str] | None:
     texts = [(("password_var",), config.get("password_var", ""))]
     texts += [(("cameras", name, key), entry.get(key, ""))
               for name, entry in config["cameras"].items() for key in ("host", "rtsp_url")]
+    texts += [(("robot_meet", key), value) for key, value in config.get("robot_meet", {}).items() if isinstance(value, str)]
     for path, text in texts:
         if CONTROL_CHARACTER.search(text):
             return path, "a control character"
@@ -121,9 +123,8 @@ def read_env_value(text: str, name: str) -> str | None:
     return None
 
 
-def password(config: dict) -> str:
-    """The camera password: the environment first, then the .env file the config names."""
-    name = config.get("password_var", DEFAULT_PASSWORD_VAR)
+def secret(config: dict, name: str) -> str | None:
+    """The value of one variable: the environment first, then the .env file the config names."""
     value = os.environ.get(name)
     env_file = Path(config["_dir"]) / config.get("env_file", ".env")
     if not value and env_file.exists():
@@ -131,8 +132,23 @@ def password(config: dict) -> str:
             value = read_env_value(env_file.read_text(encoding="utf-8-sig"), name)  # -sig: tolerate a byte-order mark
         except (OSError, UnicodeDecodeError):
             raise ConfigError("the file named by `env_file` cannot be read as UTF-8 text") from None
+    return value
+
+
+def password(config: dict) -> str:
+    """The camera password."""
+    value = secret(config, config.get("password_var", DEFAULT_PASSWORD_VAR))
     if not value:
         raise ConfigError("camera password not found: set the variable named by `password_var` in the "
+                          "environment or in the file named by `env_file`")
+    return value
+
+
+def home_assistant_token(config: dict) -> str:
+    """The Home Assistant access token. One that cannot stand in a request header is refused here, without showing it."""
+    value = secret(config, config["robot_meet"].get("token_var", DEFAULT_TOKEN_VAR))
+    if not value or not re.fullmatch(r"[\x21-\x7e]+", value):
+        raise ConfigError("no usable Home Assistant token: set the variable named by `robot_meet.token_var` in the "
                           "environment or in the file named by `env_file`")
     return value
 

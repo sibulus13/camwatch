@@ -1,0 +1,65 @@
+{
+ "about": "Home Assistant restarts 60 s after the start.",
+ "states": {
+  "automation.robot_meet": [
+   {
+    "state": "on",
+    "last_changed": "2027-01-02T07:30:00.100000+00:00",
+    "last_updated": "2027-01-02T07:30:00.100000+00:00"
+   },
+   {
+    "state": "on",
+    "last_changed": "2027-01-02T07:30:00.100000+00:00",
+    "last_updated": "2027-01-04T10:00:00.212000+00:00"
+   },
+   {
+    "state": "on",
+    "last_changed": "2027-01-02T07:30:00.100000+00:00",
+    "last_updated": "2027-01-04T10:01:00.000000+00:00"
+   },
+   {
+    "state": "unavailable",
+    "last_changed": "2027-01-04T10:01:20.000000+00:00",
+    "last_updated": "2027-01-04T10:01:20.000000+00:00"
+   },
+   {
+    "state": "on",
+    "last_changed": "2027-01-04T10:01:22.000000+00:00",
+    "last_updated": "2027-01-04T10:01:22.000000+00:00"
+   }
+  ],
+  "vacuum.my_robot": [
+   {
+    "state": "docked",
+    "last_changed": "2027-01-04T06:10:00.000000+00:00",
+    "last_updated": "2027-01-04T06:10:00.000000+00:00"
+   },
+   {
+    "state": "cleaning",
+    "last_changed": "2027-01-04T10:00:04.500000+00:00",
+    "last_updated": "2027-01-04T10:00:04.500000+00:00"
+   },
+   {
+    "state": "cleaning",
+    "last_changed": "2027-01-04T10:00:04.500000+00:00",
+    "last_updated": "2027-01-04T10:00:40.000000+00:00"
+   },
+   {
+    "state": "unavailable",
+    "last_changed": "2027-01-04T10:01:20.000000+00:00",
+    "last_updated": "2027-01-04T10:01:20.000000+00:00"
+   }
+  ]
+ },
+ "logbook": [
+  {
+   "when": "2027-01-04T10:00:00.210000+00:00",
+   "name": "Robot meet",
+   "message": "triggered by time",
+   "source": "time",
+   "entity_id": "automation.robot_meet",
+   "domain": "automation",
+   "context_id": "01EXAMPLE"
+  }
+ ]
+}

@@ -14,7 +14,7 @@ import pytest
 from jsonschema import Draft202012Validator
 
 import runfile
-from runfile import RunFile, check, close_interrupted, latest, write_atomic
+from runfile import RunFile, check, close_interrupted, latest, stamp, write_atomic
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = json.loads((ROOT / "contracts" / "run.v1.json").read_text(encoding="utf-8"))
@@ -355,3 +355,18 @@ def test_the_wet_towels_are_a_field_of_their_own(name, wet):
     data["details"]["wet"] = "left"
     with pytest.raises(ValueError, match="details.wet"):
         check(data)
+
+
+def test_a_run_that_is_written_afterwards_has_the_times_it_happened(tmp_path, at):
+    """robot-run-record-v1/AC-1: only `updated_at` is the time of writing."""
+    happened = [START - timedelta(hours=1)]
+    run = RunFile(tmp_path, "robot-meet", "Robot meet", [("go", "Go there", "the robot is there")], [], "schedule",
+                  lambda: happened[0])
+    with run.step("go"):
+        happened[0] += timedelta(minutes=2)
+    run.finish("It is there.")
+    data = on_disk(tmp_path)
+    began, ended = (stamp(START - timedelta(minutes=m)) for m in (60, 58))
+    assert (data["started_at"], data["ended_at"], data["updated_at"]) == (began, ended, stamp(START))
+    assert (data["steps"][0]["started_at"], data["steps"][0]["ended_at"]) == (began, ended)
+    assert data["run_id"] == f"{START - timedelta(hours=1):%Y%m%dT%H%M%SZ}"

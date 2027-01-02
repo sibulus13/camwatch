@@ -21,6 +21,20 @@
       }
     },
     "rules": { "type": "array", "items": { "$ref": "#/$defs/rule" } },
+    "robot_meet": {
+      "type": "object",
+      "description": "for robot_record.py; days and time as in Home Assistant's own secrets.yaml",
+      "required": ["robot", "days", "time"],
+      "additionalProperties": false,
+      "properties": {
+        "home_assistant_url": { "type": "string", "pattern": "^https?://[A-Za-z0-9._-]+(:[0-9]{1,4}|:[1-5][0-9]{4})?$", "default": "http://localhost:8123" },
+        "token_var": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "default": "HOME_ASSISTANT_TOKEN" },
+        "robot": { "type": "string", "pattern": "^vacuum\\.[a-z0-9_]+$" },
+        "days": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] } },
+        "time": { "type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$" },
+        "run_folder": { "type": "string", "minLength": 1, "default": "run/robot-meet", "description": "relative to the config file's folder" }
+      }
+    },
     "leak_watch": {
       "type": "object",
       "required": ["camera", "reference_patch", "zones"],

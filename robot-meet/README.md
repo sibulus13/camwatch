@@ -63,7 +63,34 @@ A robot vacuum waits at a door or a landing at a set time, so a person can pick 
 
 Start and stop by hand: `wsl -d <distro> --cd ~ bash <folder>/start.sh`, and the same with `stop.sh`. A second start is refused. After a change in `secrets.yaml`, run step 4 again.
 
-To remove it: delete `config/packages/robot_meet.yaml`, restart Home Assistant, and run `Unregister-ScheduledTask` with `-TaskName Camwatch_HomeAssistant`, and again with `-TaskName Camwatch_RobotMeetWake`.
+To remove it: delete `config/packages/robot_meet.yaml`, restart Home Assistant, and run `Unregister-ScheduledTask` with `-TaskName Camwatch_HomeAssistant`, and again with `-TaskName Camwatch_RobotMeetWake`. If you registered the recorder, remove its task too ([how](#record-each-run)).
+
+## Record each run
+
+`robot_record.py`, in the top folder of this repository, looks once at what Home Assistant recorded about the last scheduled run and writes one [run file](../README.md#the-run-file), which any page can show. It only reads: no robot moves, no alert is sent, and the automation stays as it is.
+
+| The sentence in the file | Status |
+|---|---|
+| The robot is at the meeting point. | `ok` |
+| The robot was not on its dock, so it did not go. | `failed` |
+| The robot started but did not reach the meeting point. / The robot did not leave its dock. | `failed` |
+| The automation did not start at its time. | `failed` |
+| The run was cut off, so it is not known whether the robot arrived. | `failed` |
+
+1. **Fill in the settings.** Copy the `robot_meet` part of [config.example.json](../config.example.json) into your `config.json`. `robot`, `days` and `time` are the values of `robot_meet_entity`, `robot_meet_days` and `robot_meet_time` in your `secrets.yaml`; change both together.
+2. **Give it a token.** In Home Assistant, open your profile, Security, and create a long-lived access token. Put it in your `.env` file as `HOME_ASSISTANT_TOKEN=<token>`. The token can do everything you can do in Home Assistant, so keep it out of every other file. It is sent unencrypted when the address starts with `http`, so use the default address on the same computer.
+3. **Try it:** `python robot_record.py`. It prints what it wrote, or one line `FAILED: <name>: <reason>` and writes nothing.
+4. **Let it run by itself.** This registers a hidden weekly task named `Camwatch_RobotMeetRecord`, runs it once and prints `PASS` or `FAILED`. Give a time 20 minutes after `robot_meet_time`; a missed start is made up for as soon as possible.
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File robot-meet/register-record-task.ps1 -Days <day,day> -At <HH:mm>
+   ```
+
+The files are `run/robot-meet/runs/<run_id>.json`, one for each scheduled run, named by its start time in UTC. A second look at the same run writes nothing. A run counts as over 10 minutes after its start time.
+
+What it cannot tell: whether the phone got the alert, and, when nothing was recorded around the start time, whether the computer was on. Only the last scheduled run is looked at. An arrival in the last seconds of the 5 minutes can be recorded as not arrived. How it judges: [work item](../docs/work/robot-run-record-v1/README.md#what-is-observed).
+
+To stop it, run the script with `-Remove` instead of the days and the time.
 
 ## Safety
 
@@ -89,3 +116,4 @@ To remove it: delete `config/packages/robot_meet.yaml`, restart Home Assistant, 
 | `start.sh`, `stop.sh` | run exactly one Home Assistant; `apply.sh` copies them into its folder |
 | `register-task.ps1`, `start-ha.cmd` | start at logon without a window |
 | `register-wake-task.ps1`, `ensure-ha.cmd` | wake the computer before the start time and make sure Home Assistant runs |
+| `register-record-task.ps1` | write down how each scheduled run went |

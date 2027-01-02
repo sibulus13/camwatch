@@ -138,13 +138,18 @@ def named(items: list[dict], item_id: str) -> dict:
 
 
 class RunFile:
-    """The record of one run. A wrong call raises ValueError and changes nothing."""
+    """The record of one run. A wrong call raises ValueError and changes nothing.
+
+    `clock` is for a run that is written down after it happened: it gives the time of each start and end, and only
+    `updated_at` is the time of writing.
+    """
 
     def __init__(self, folder: Path, job: str, title: str, steps: list[tuple[str, str, str]],
-                 requires: list[tuple[str, str]], started_by: str) -> None:
+                 requires: list[tuple[str, str]], started_by: str, clock: Callable[[], datetime] | None = None) -> None:
         self.folder, runs = folder, folder / "runs"
+        self.clock = clock or now
         runs.mkdir(parents=True, exist_ok=True)
-        started = now()
+        started = self.clock()
         named_at = started.astimezone(timezone.utc)
         while (runs / f"{named_at:%Y%m%dT%H%M%SZ}.json").exists():  # two runs within one second
             named_at += timedelta(seconds=1)
@@ -152,7 +157,7 @@ class RunFile:
         self.path = runs / f"{run_id}.json"
         self.data: dict[str, Any] = {
             "schema": "run.v1", "job": job, "title": title, "run_id": run_id, "started_by": started_by,
-            "started_at": stamp(started), "updated_at": stamp(started), "ended_at": None, "status": "running",
+            "started_at": stamp(started), "updated_at": stamp(now()), "ended_at": None, "status": "running",
             "summary": "", "failureClass": None,
             "requires": [{"id": i, "text": clean(text), "met": None} for i, text in requires],
             "steps": [{"id": i, "title": clean(name), "done_when": clean(done_when), "state": "waiting",
@@ -180,14 +185,14 @@ class RunFile:
     def step(self, step_id: str) -> Iterator[None]:
         """Running, then ok, or failed when the body raises. Steps run in the order of the list and none is skipped."""
         with self._change() as data:
-            named(data["steps"], step_id).update(state="running", started_at=stamp(now()))
+            named(data["steps"], step_id).update(state="running", started_at=stamp(self.clock()))
         state = "failed"
         try:
             yield
             state = "ok"
         finally:
             with self._change() as data:
-                named(data["steps"], step_id).update(state=state, ended_at=stamp(now()))
+                named(data["steps"], step_id).update(state=state, ended_at=stamp(self.clock()))
 
     def beat(self, note: str = "", **details: object) -> None:
         """Progress of the running step. Without a note the last one stays; `details` are merged by name."""
@@ -231,7 +236,7 @@ class RunFile:
             raise ValueError("steps: one is still running")
         status = "failed" if failure_class is not None else "deviated" if self.data["deviations"] else "ok"
         with self._change(must_write=True) as data:
-            end_run(data, status, failure_class, clean(summary)[:SUMMARY_MAX], stamp(now()))
+            end_run(data, status, failure_class, clean(summary)[:SUMMARY_MAX], stamp(self.clock()))
         return status
 
 
